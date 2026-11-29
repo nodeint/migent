@@ -7,6 +7,7 @@ import {
   type PluginRegistry,
 } from '@nodeint/migent-contracts';
 
+import { autotitlePlugin } from './autotitle/index.js';
 import { metricsPlugin } from './metrics/index.js';
 import { nextPlugin } from './next/index.js';
 import { promptCacheTtlPlugin } from './prompt-cache-ttl/index.js';
@@ -14,8 +15,10 @@ import { summarizerPlugin } from './summarizer/index.js';
 
 export type { PluginRegistry };
 
-/** First-party plugins. Features add themselves here (#131, #141, #142). */
-const FIRST_PARTY: readonly Plugin[] = [metricsPlugin, promptCacheTtlPlugin, nextPlugin, summarizerPlugin];
+/** First-party plugins. Features add themselves here (#141, #142). */
+const FIRST_PARTY: readonly Plugin[] = [
+  metricsPlugin, promptCacheTtlPlugin, nextPlugin, summarizerPlugin, autotitlePlugin,
+];
 
 /** Structural equality of plain data: schemas are JSON-like objects, arrays and scalars. */
 function sameData(a: unknown, b: unknown): boolean {

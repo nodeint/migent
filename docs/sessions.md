@@ -192,6 +192,15 @@ The session-level files have distinct purposes:
   is cut at a UTF-8 boundary and marked `truncated`. A file that is not valid UTF-8, or has a NUL byte, is skipped as
   `binary`; a read error is `unreadable`; a file past the total budget is `too_large_total`. The read is recorded as
   snapshot evidence at the current `basis_seq`.
+- The `autotitle` plugin is advisory and opt-in. It needs `plugins.autotitle.enabled: true` and an `agent`; it has no
+  default agent. On `session.started` of a new session (not an activated prepared one) it makes one agent call per
+  session and proposes a title; the core writes it to `title.json` with `source: generated` only when the session has
+  no earlier `title.json`. The first 2,000 characters of the task text are sent to the configured agent. The plugin
+  keeps the first non-blank line of the answer, strips a `Title:` prefix, leading `#` and surrounding quotes, collapses
+  whitespace and cuts at 80 characters on a word boundary, or hard at 80 when the text has no space. A failed call,
+  blank output or nothing left after cleanup records `plugin.failed` and keeps the manifest title. The default
+  `timeout_sec` is 60 seconds. Each call stores its prompt under `plugins/autotitle/calls/`, and its output there
+  when a response was stored; a timeout can end the call before one is.
 - The `summarizer` plugin is advisory and opt-in. It needs `plugins.summarizer.enabled: true` and an `agent`. Each
   trigger makes one agent call and replaces `plugins/summarizer/summary.md`. `triggers` is a list of `completed`,
   `question`, `blocked`, `expired` and `execution`, without duplicates; the default is the first four and `[]` writes

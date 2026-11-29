@@ -31,6 +31,9 @@ First-party Migent plugins and their static registry. Internal; no stable public
 - `summarizer` is advisory and opt-in (`defaultEnabled` unset). It reads the snapshot and `artifacts()`, makes one agent
   call, and proposes `summary.md` in `replace` mode; the host applies it even after later events. It writes the header
   and title line itself. Keep `src/summarizer/build.ts` and `render.ts` pure.
+- `autotitle` is advisory and opt-in (`defaultEnabled` unset, plugin API 1.4, `uses.title`). It makes one agent call on
+  `session.started` for a new session, never an activated prepared one, and proposes a `title`. The core owns
+  eligibility and the write. Keep `src/autotitle/build.ts` and `clean.ts` pure.
 - A plugin may declare a pure `validate(input)` (plugin API 1.1). `migent doctor`, session creation, and role creation
   call it for every enabled plugin and refuse the problems it returns.
 - A plugin may declare a pure `responseContract(input)` (plugin API 1.2) that returns `{ required, instructions }` or
@@ -48,5 +51,6 @@ First-party Migent plugins and their static registry. Internal; no stable public
 | `nextPlugin`, `nextResponseContract`, `buildRecommendations` | `src/next/` | Stage recommendations plugin: the pure response contract, the pure document builder, and the `execution.finished` handler |
 | `NEXT_PLUGIN_ID`, `NEXT_ARTIFACT_NAME` | `src/next/index.ts` | Names a reader builds the `recommendations.json` path from |
 | `summarizerPlugin`, `buildPrompt`, `renderSummary`, `summaryHeader` | `src/summarizer/` | Session summary plugin: pure prompt builder, header and title rendering, `validate.ts` for duplicate triggers, and the trigger handlers |
+| `autotitlePlugin`, `buildTitlePrompt`, `cleanTitle` | `src/autotitle/` | Session title plugin: pure prompt builder and output cleanup |
 | `SUMMARIZER_PLUGIN_ID`, `SUMMARIZER_ARTIFACT_NAME` | `src/summarizer/index.ts` | Names a reader builds the `summary.md` path from |
 | `promptCacheTtlPlugin` (via the registry) | `src/prompt-cache-ttl/` | Prompt-cache expiry policy: `policy.ts` (pure selection and expiry), `validate.ts`, and the `conversation.resume` interceptor |
