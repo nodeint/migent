@@ -25,7 +25,7 @@ test('a duplicate id is rejected', () => {
 
 test('an unsupported apiVersion is refused: another major or a greater minor', () => {
   expect(() => createPluginRegistry([plugin('a', { major: 2, minor: 0 })])).toThrow(/needs plugin API 2\.0/);
-  expect(() => createPluginRegistry([plugin('a', { major: 1, minor: 4 })])).toThrow(/needs plugin API 1\.4/);
+  expect(() => createPluginRegistry([plugin('a', { major: 1, minor: 5 })])).toThrow(/needs plugin API 1\.5/);
   expect(() => createPluginRegistry([plugin('a', { major: 0, minor: 0 })])).toThrow(/needs plugin API 0\.0/);
 });
 
@@ -83,4 +83,14 @@ test('a responseContract that declares an API below 1.2 is rejected', () => {
 
 test('a plugin that declares API 1.0 or 1.1 without a response entry still loads', () => {
   expect(createPluginRegistry([plugin('a', { major: 1, minor: 0 }), plugin('b', { major: 1, minor: 1 })]).ids()).toEqual(['a', 'b']);
+});
+
+const titlePlugin = (minor: number): Plugin => {
+  const base = plugin('a', { major: 1, minor });
+  return { ...base, manifest: { ...base.manifest, uses: { ...base.manifest.uses, title: true } } };
+};
+
+test('uses.title below plugin API 1.4 is rejected, and accepted at 1.4', () => {
+  expect(() => createPluginRegistry([titlePlugin(3)])).toThrow(/uses\.title and needs plugin API 1\.4/);
+  expect(createPluginRegistry([titlePlugin(4)]).ids()).toEqual(['a']);
 });

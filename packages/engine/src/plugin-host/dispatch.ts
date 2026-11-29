@@ -20,7 +20,7 @@ import { assertSessionLockHeld, readBasisSeq, readParsedEvents, readSessionArtif
 import { bindTarget } from '../agent-invocation.js';
 import type { InterceptorChain } from '../runtime/interception.js';
 import { AgentCaller } from './agent-call.js';
-import { writePluginArtifact } from './artifact-write.js';
+import { applyProposals } from './apply-proposals.js';
 import { type Attempt, type Failure, failureOf, FIRST_ATTEMPT, STALE_FAILURE } from './attempt.js';
 import { buildActivationContext, buildCallContext, emptyRegistrations, type PluginRegistrations } from './context.js';
 import { freshEvidence, type ReadEvidence, readsStale, type SessionReads } from './evidence.js';
@@ -392,7 +392,8 @@ export class PluginHost {
     if (attempt.failure === null) return;
     recordPluginFailure(this.workspace, this.sessionId, {
       plugin: plugin.id, hook: trigger.hook, invocationId, reason: attempt.failure.reason,
-      error: attempt.failure.error, onError: resolveOnError(plugin), agentCalls: attempt.calls, notes: attempt.notes,
+      error: attempt.failure.error, onError: attempt.failure.onError ?? resolveOnError(plugin),
+      agentCalls: attempt.calls, notes: attempt.notes,
     });
   }
 
@@ -419,10 +420,10 @@ export class PluginHost {
     const done = (failure: Attempt['failure'], stale = false): Attempt => ({ failure, stale, calls, notes, issued });
     if (outcome.kind !== 'ok') return done(failureOf(outcome, caller));
     const evidence = freshEvidence(plugin, outcome.value, { read: invocation.evidence, startBasis });
-    const verdict = this.checked(plugin, outcome.value, evidence);
+    const verdict = this.checked(plugin, { raw: outcome.value, hook: trigger.hook, evidence });
     if (verdict === 'stale') return done(STALE_FAILURE, true);
     if (verdict !== 'fresh') return done(verdict);
-    return done(this.apply(plugin, invocationId, { raw: outcome.value, calls, notes }));
+    return done(this.apply(plugin, invocationId, { raw: outcome.value, hook: trigger.hook, calls, notes }));
   }
 
   /**
@@ -431,13 +432,12 @@ export class PluginHost {
    */
   private checked(
     plugin: SelectedPlugin,
-    raw: unknown,
-    evidence: readonly ReadEvidence[],
+    result: { raw: unknown; hook: PluginHook; evidence: readonly ReadEvidence[] },
   ): 'fresh' | 'stale' | Extract<Outcome, { kind: 'fail' }> {
     assertSessionLockHeld(this.directory);
-    const validated = validateProposals(plugin, raw);
+    const validated = validateProposals(plugin, result.raw, result.hook);
     if ('kind' in validated) return validated;
-    return this.isStale(evidence) ? 'stale' : 'fresh';
+    return this.isStale(result.evidence) ? 'stale' : 'fresh';
   }
 
   private isStale(evidence: readonly ReadEvidence[]): boolean {
@@ -585,25 +585,19 @@ export class PluginHost {
   private apply(
     plugin: SelectedPlugin,
     invocationId: string,
-    proposal: { raw: unknown; calls: readonly unknown[]; notes: readonly unknown[] },
+    proposal: { raw: unknown; hook: PluginHook; calls: readonly unknown[]; notes: readonly unknown[] },
   ): Extract<Outcome, { kind: 'fail' }> | null {
-    const { raw, calls, notes } = proposal;
-    const validated = validateProposals(plugin, raw);
+    const { raw, hook, calls, notes } = proposal;
+    const validated = validateProposals(plugin, raw, hook);
     if ('kind' in validated) return validated;
-    const results: Record<string, unknown>[] = [];
-    for (const item of validated.proposals) {
-      if (item.kind !== 'artifact') {
-        results.push({ kind: item.kind, status: 'applied' });
-        continue;
-      }
-      const claim = plugin.manifest.uses.artifacts.find((entry) => entry.name === item.name);
-      const written = writePluginArtifact(this.directory, { pluginId: plugin.id, proposal: item, mode: claim?.mode ?? 'replace' });
-      if ('error' in written) return { kind: 'fail', reason: 'error', error: written.error };
-      results.push(written.result);
-    }
+    const target = { directory: this.directory, sessionId: this.sessionId, store: this.store, invocationId };
+    const applied = applyProposals(plugin, target, validated.proposals);
+    if ('kind' in applied) return applied;
+    const { results, summary } = applied;
     sessionEventLog.record(this.directory, {
       event: 'plugin.decision',
       timestamp: utcNow(),
+      ...(summary === null ? {} : { summary }),
       data: {
         plugin: plugin.id,
         invocation_id: invocationId,

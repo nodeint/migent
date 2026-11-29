@@ -139,6 +139,10 @@
             "type": "string"
           },
           "description": "Core config keys the plugin reads."
+        },
+        "title": {
+          "type": "boolean",
+          "description": "The plugin may propose a session title (plugin API 1.4)."
         }
       },
       "title": "Plugin uses",

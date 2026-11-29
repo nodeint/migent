@@ -65,7 +65,7 @@ import {
 import { asInt, executionPosition, executionResultFields, isDirectory, readJsonObject } from './session-store-util.js';
 import { savedOutcomeFields, snapshotsIncludingSave, storedFailure, textField } from './session-store-util.js';
 import { writeQuestionRequest } from './session-store-util.js';
-import { normalizeRenameTitle, writeTitleRecord } from './session-title.js';
+import { type GeneratedTitleResult, normalizeRenameTitle, writeGeneratedTitle, writeTitleRecord } from './session-title.js';
 
 export class SessionStore extends SessionStoreResume {
   public loadOrCreate(input: LoadOrCreateInput): [AgentSessionRecord, boolean, ExecutionContext] {
@@ -446,6 +446,21 @@ export class SessionStore extends SessionStoreResume {
     if (!isDirectory(sessionDirectory)) throw new ConfigurationError(`Session ${sessionId} does not exist.`);
     const { previousTitle } = writeTitleRecord(sessionDirectory, title, utcNow());
     return { sessionId, title, previousTitle };
+  }
+
+  /**
+   * Apply a plugin-generated title. Takes only the title.json lock, like rename, so a rename during
+   * generation always wins. Writes nothing when any title record exists.
+   */
+  public applyGeneratedTitle(
+    sessionId: string,
+    title: string,
+    origin: { plugin: string; invocationId: string },
+  ): GeneratedTitleResult {
+    assertSessionId(sessionId);
+    const sessionDirectory = path.join(this.sessionsDirectory, sessionId);
+    if (!isDirectory(sessionDirectory)) throw new ConfigurationError(`Session ${sessionId} does not exist.`);
+    return writeGeneratedTitle(sessionDirectory, title, { ...origin, now: utcNow() });
   }
 
   /**

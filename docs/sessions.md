@@ -33,7 +33,7 @@ while it is updated), and `.deleting/` (sessions being removed).
 ├── workflow.yaml                         # editable workflow draft created by prepare
 ├── workflow.frozen.yaml                  # pinned workflow, roles, and stage targets
 ├── status.json
-├── title.json                            # present after `session rename`
+├── title.json                            # present after `session rename` or a generated title
 ├── task.md                               # task body; written before the first stage
 ├── events.jsonl
 ├── plugins/
@@ -207,8 +207,14 @@ The session-level files have distinct purposes:
   other files that belong next to it. Stage prompts name this path and the
   session directory. They do not include the task text. The first dispatch
   records a hash of `task.md`. A later change stops the next dispatch.
-- `title.json` is written only by `migent session rename`. It holds the current `title`, `updated_at`,
-  and a `history` of earlier titles with timestamps. The effective title is the `title.json` title,
+- `title.json` is written by `migent session rename` and by the core when a plugin proposes a `title`
+  (plugin API 1.4). It holds the current `title`, `updated_at`, `source` (`user` or `generated`; a record
+  without it counts as `user`), and a `history` of earlier titles with timestamps. A generated record also
+  holds `plugin` and `invocation_id`. Each new history entry has a `source` for the title it replaced:
+  `user`, `generated` or `manifest` (the creation title). Older entries have none. The core accepts a
+  generated title only from `session.started`, only for a session that is not prepared, and only while no
+  `title.json` exists, so a rename always wins and a generated title is written once.
+  The effective title is the `title.json` title,
   then the `title` in `manifest.yaml` (the creation title, never rewritten), then none. A missing or
   invalid `title.json` falls back to the manifest title. Rename takes no session lock, so it works
   during a live run. `session list`, `session show`, and `session follow` apply the effective title

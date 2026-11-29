@@ -1,8 +1,18 @@
+import type { PluginOnError } from '@nodeint/migent-contracts';
+
 import type { AgentCaller } from './agent-call.js';
 import type { PluginFailure } from './holds.js';
 
-/** A failed invocation. */
-export type Failure = { readonly kind: 'fail'; readonly reason: PluginFailure['reason']; readonly error: string };
+/**
+ * A failed invocation. `onError` overrides the plugin's policy for a failure the core must keep advisory, such as
+ * a title write, which never holds or fails the run.
+ */
+export type Failure = {
+  readonly kind: 'fail';
+  readonly reason: PluginFailure['reason'];
+  readonly error: string;
+  readonly onError?: PluginOnError;
+};
 
 /** One run of a handler. `stale` means the core discarded its proposals because the facts it read changed. */
 export interface Attempt {

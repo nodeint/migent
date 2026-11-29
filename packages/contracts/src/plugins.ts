@@ -18,7 +18,7 @@ export const PLUGIN_ARTIFACT_MODES = ['create_only', 'replace'] as const;
 /** The `hook` recorded for a failed activation. */
 export const PLUGIN_ACTIVATE_HOOK = 'activate';
 /** The plugin API version this core supports. A manifest needs the same major and a minor not above this one. */
-export const PLUGIN_API_VERSION = { major: 1, minor: 3 } as const;
+export const PLUGIN_API_VERSION = { major: 1, minor: 4 } as const;
 export const PLUGIN_ON_ERROR = ['ignore', 'stop', 'fail'] as const;
 export const PLUGIN_FAILURE_REASONS = ['error', 'timeout', 'invalid_intent', 'unavailable', 'version_changed', 'cancelled', 'stale'] as const;
 
@@ -75,6 +75,7 @@ export const PluginUses = Type.Object(
     })),
     agents: Type.Boolean({ description: 'The plugin calls an agent. Its config entry then needs an `agent`.' }),
     config: Type.Array(Type.String(), { description: 'Core config keys the plugin reads.' }),
+    title: Type.Optional(Type.Boolean({ description: 'The plugin may propose a session title (plugin API 1.4).' })),
   },
   { title: 'Plugin uses', description: 'Static declarations read without activating the plugin. Every context member checks them.' },
 );
@@ -128,6 +129,7 @@ export const PluginEventProposal = Type.Union(
   [
     Type.Object({ kind: Type.Literal('artifact'), name: Type.String(), content: Type.String() }),
     Type.Object({ kind: Type.Literal('note'), text: Type.String() }),
+    Type.Object({ kind: Type.Literal('title'), title: Type.String() }),
     Type.Object({ kind: Type.Literal('none') }),
   ],
   { $id: id('plugins/event-proposal'), title: 'Plugin event proposal', description: 'A closed union. The core decides and records every effect. At most one `artifact` per invocation.' },
