@@ -161,8 +161,12 @@ The session-level files have distinct purposes:
   as `unrecorded`. A `create_only` artifact that already exists is `rejected` with reason `exists`.
 - A plugin that declares `uses.agents`, and whose config has an `agent`, can ask for one provider turn with
   `call.agents.invoke`, with no conversation or resume. Each call runs as the `plugin.invoke_agent` operation on the
-  operation runtime. The raw response is stored in `plugins/<id>/calls/<invocation>-<n>.txt`, and the
-  invocation's `plugin.decision` or `plugin.failed` lists the call under `agent_calls`.
+  operation runtime. The framed prompt, which is the plugin's text plus the entry's `description` and
+  `responsibilities`, is stored in `plugins/<id>/calls/<invocation>-<n>.prompt.txt` before the provider starts. The raw
+  response is stored in `plugins/<id>/calls/<invocation>-<n>.txt`. The invocation's `plugin.decision` or
+  `plugin.failed` lists the call under `agent_calls`, with `input_path` and `output_path`. `input_path` is `null`
+  when no prompt file was written, such as a call that a policy denied. Do not put secrets in `description` or
+  `responsibilities`: each call file keeps a copy. A summarizer call stores up to about 128 KiB of prompt.
   The plugin receives only `{ text, error }`. A non-advisory plugin uses the agent target pinned in
   `plugins.frozen`; an advisory plugin resolves the live agent at the call. When the invocation deadline passes or
   the run is cancelled, the provider process is stopped before the failure is recorded, a later call starts no

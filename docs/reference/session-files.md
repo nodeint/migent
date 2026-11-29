@@ -1402,6 +1402,7 @@ Type: object
 | `data.agent_calls[].classification` | string \| null | no | | |
 | `data.agent_calls[].outcome` | `"succeeded"` \| `"failed"` \| `"denied"` | yes | | |
 | `data.agent_calls[].output_path` | string \| null | no | | |
+| `data.agent_calls[].input_path` | string \| null | no | | |
 | `data.notes` | object[] | no | | |
 | `data.notes[].level` | `"info"` \| `"warn"` | yes | | |
 | `data.notes[].text` | string | yes | | |
@@ -1443,6 +1444,7 @@ Type: object
 | `data.agent_calls[].classification` | string \| null | no | | |
 | `data.agent_calls[].outcome` | `"succeeded"` \| `"failed"` \| `"denied"` | yes | | |
 | `data.agent_calls[].output_path` | string \| null | no | | |
+| `data.agent_calls[].input_path` | string \| null | no | | |
 | `data.notes` | object[] | no | | |
 | `data.notes[].level` | `"info"` \| `"warn"` | yes | | |
 | `data.notes[].text` | string | yes | | |
