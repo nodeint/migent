@@ -1,7 +1,8 @@
 schema_version: 8
 id: design
 constraints:
-  - Design only. Do not modify source code.
+  - Do not modify source code.
+  - Focus on high-level structure, responsibilities, and contracts. Avoid implementation details.
   - Obtain human approval for new structural decisions; reuse approval unless the decision or material trade-off changes.
 
 artifacts:
@@ -16,7 +17,6 @@ artifacts:
 stages:
   - id: design
     role: architect
-    max_revisions: 3
     ask: human
     instructions:
       - Load the design skill.
