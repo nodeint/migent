@@ -7,6 +7,7 @@ import {
   type PluginRegistry,
 } from '@nodeint/migent-contracts';
 
+import { autotitlePlugin } from './autotitle/index.js';
 import { metricsPlugin } from './metrics/index.js';
 import { nextPlugin } from './next/index.js';
 import { promptCacheTtlPlugin } from './prompt-cache-ttl/index.js';
@@ -14,8 +15,10 @@ import { summarizerPlugin } from './summarizer/index.js';
 
 export type { PluginRegistry };
 
-/** First-party plugins. Features add themselves here (#131, #141, #142). */
-const FIRST_PARTY: readonly Plugin[] = [metricsPlugin, promptCacheTtlPlugin, nextPlugin, summarizerPlugin];
+/** First-party plugins. Features add themselves here (#141, #142). */
+const FIRST_PARTY: readonly Plugin[] = [
+  metricsPlugin, promptCacheTtlPlugin, nextPlugin, summarizerPlugin, autotitlePlugin,
+];
 
 /** Structural equality of plain data: schemas are JSON-like objects, arrays and scalars. */
 function sameData(a: unknown, b: unknown): boolean {
@@ -31,6 +34,8 @@ function sameData(a: unknown, b: unknown): boolean {
 
 /** The plugin API minor that introduced `responseContract`. */
 const RESPONSE_CONTRACT_MINOR = 2;
+/** The plugin API minor that introduced `uses.title` and the `title` proposal. */
+const TITLE_MINOR = 4;
 
 /** The response entry and `responseContract` go together, and the member needs plugin API 1.2. */
 function assertResponseContract(plugin: Plugin, entry: ExtensionCatalog[number] | undefined): void {
@@ -68,6 +73,9 @@ export function createPluginRegistry(
       );
     }
     assertResponseContract(plugin, entry);
+    if (plugin.manifest.uses.title === true && apiVersion.minor < TITLE_MINOR) {
+      throw new Error(`Plugin "${plugin.manifest.id}" declares uses.title and needs plugin API 1.4 or later; it declares ${apiVersion.major}.${apiVersion.minor}.`);
+    }
     if (byId.has(plugin.manifest.id)) throw new Error(`Plugin "${plugin.manifest.id}" is registered twice.`);
     byId.set(plugin.manifest.id, plugin);
   }

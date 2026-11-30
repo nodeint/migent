@@ -5,7 +5,7 @@ import path from 'node:path';
 import type { Plugin, PluginHandler, PluginHook, PluginRegistry, PluginUses, TSchema } from '@nodeint/migent-contracts';
 import type { BuildCommandInput, CommandSpec } from '@nodeint/migent-kernel';
 import { raiseCancellation, resetCancellation } from '@nodeint/migent-kernel';
-import { readParsedEvents, SessionLock, subscribeSessionEvents } from '@nodeint/migent-session';
+import { readParsedEvents, readPluginsInspection, SessionLock, subscribeSessionEvents } from '@nodeint/migent-session';
 import { expect, test } from 'vitest';
 
 import { bindTarget } from '../src/agent-invocation.ts';
@@ -81,6 +81,8 @@ class HangingClient extends ScriptedClient {
 
   override parseResponse(stdout: string): [string, string | null] {
     // Concurrent stage turns make `calls.at(-1)` unreliable, so the payload itself marks a plugin turn.
+    // A killed hanging call prints nothing; the real executor reports that as an error result, not a throw.
+    if (this.mode === 'hang' && stdout === '') return ['', null];
     if (stdout.includes('plugin-answer')) return [stdout.startsWith('plugin-answer:') ? stdout : 'plugin-answer', null];
     return super.parseResponse();
   }
@@ -157,20 +159,103 @@ test('a call runs one turn through the runtime: agent_calls, stored raw output, 
   expect(calls[0]).toMatchObject({ index: 1, client: 'fake', model: 'm1', outcome: 'succeeded', exit_code: 0 });
   expect(readFileSync(path.join(directoryOf(workspace, result.sessionId), calls[0]?.output_path ?? ''), 'utf8')).toContain('plugin-answer');
   expect(calls[0]?.output_path).toMatch(/^plugins\/demo\/calls\/.+-1\.txt$/);
+  const inputPath = (calls[0] as unknown as { input_path: string }).input_path;
+  expect(inputPath).toMatch(/^plugins\/demo\/calls\/.+-1\.prompt\.txt$/);
+  expect(readFileSync(path.join(directoryOf(workspace, result.sessionId), inputPath), 'utf8')).toBe(call?.prompt);
+  expect(readPluginsInspection(directoryOf(workspace, result.sessionId))?.unrecorded).toEqual([]);
 }, 30_000);
+
+/** A fake client that records, when the provider starts, whether the prompt file already holds the prompt. */
+class InspectingClient extends FakeClient {
+  public seen: string | null = null;
+  constructor(private readonly directory: string) {
+    super();
+  }
+
+  override buildCommand(input: BuildCommandInput): CommandSpec {
+    const callsDirectory = path.join(this.directory, 'plugins', 'demo', 'calls');
+    const file = existsSync(callsDirectory) ? readdirSync(callsDirectory).find((name) => name.endsWith('.prompt.txt')) : undefined;
+    this.seen = file === undefined ? null : readFileSync(path.join(callsDirectory, file), 'utf8');
+    return super.buildCommand(input);
+  }
+}
+
+/** The first call of the terminal plugin event: its recorded paths, and the prompt file it names on disk. */
+function terminalCall(workspace: string, id: string, event: 'plugin.failed' | 'plugin.decision') {
+  const record = eventsOf(workspace, id).find((item) => item.event === event);
+  const [call] = (record?.data.agent_calls ?? []) as { input_path: string | null; output_path: string | null }[];
+  const read = (relative: string | null | undefined): string | null => {
+    const file = path.join(directoryOf(workspace, id), relative ?? '');
+    return relative !== null && relative !== undefined && existsSync(file) ? readFileSync(file, 'utf8') : null;
+  };
+  return { call, prompt: read(call?.input_path), output: read(call?.output_path) };
+}
+
+type CallerOptions = ConstructorParameters<typeof AgentCaller>[0];
+const callerFor = (dir: string, client: FakeClient, extra: Partial<CallerOptions> = {}): AgentCaller =>
+  new AgentCaller({
+    workspace: dir, sessionId: 's', sessionDirectory: dir, pluginId: 'demo', invocationId: 'inv', stageId: '',
+    bind: () => bindTarget({ client: 'fake', model: 'm', options: {} }, registryOf({ fake: client })),
+    deadlineAt: Date.now() + 10_000, signal: new AbortController().signal,
+    frame: (text) => `FRAME ${text}`,
+    ...extra,
+  });
+
+test('the prompt file holds the framed prompt before the provider starts', async () => {
+  const dir = tempDir('migent-agent-input-');
+  const client = new InspectingClient(dir);
+  const caller = callerFor(dir, client);
+  await caller.invokeAgent('hi');
+  expect(client.seen).toBe('FRAME hi');
+  expect(caller.calls).toMatchObject([{ input_path: 'plugins/demo/calls/inv-1.prompt.txt' }]);
+});
+
+test('calls that never start leave no file and no record', async () => {
+  const dir = tempDir('migent-agent-input-closed-');
+  const client = new FakeClient();
+  const closed = callerFor(dir, client);
+  closed.close();
+  expect(await closed.invokeAgent('hi')).toEqual({ text: null, error: 'The invocation ended; the agent call was not started.' });
+  const late = callerFor(dir, client, { deadlineAt: Date.now() - 1 });
+  expect(await late.invokeAgent('hi')).toEqual({ text: null, error: 'No time is left in the invocation; the agent call was not started.' });
+  expect(closed.calls).toHaveLength(0);
+  expect(late.calls).toHaveLength(0);
+  expect(client.calls).toHaveLength(0);
+  expect(existsSync(path.join(dir, 'plugins'))).toBe(false);
+});
+
+test('an input write that throws fails the call, starts no provider and has a null input_path', async () => {
+  const dir = tempDir('migent-agent-input-fail-');
+  // A file where the calls directory should be makes the write throw.
+  mkdirSync(path.join(dir, 'plugins'), { recursive: true });
+  writeFileSync(path.join(dir, 'plugins', 'demo'), 'blocker', 'utf8');
+  const client = new FakeClient();
+  const caller = callerFor(dir, client);
+  const result = await caller.invokeAgent('hi');
+  expect(result.text).toBeNull();
+  expect(result.error).toContain('Could not store the agent call input');
+  expect(client.calls).toHaveLength(0);
+  expect(caller.calls).toMatchObject([{ outcome: 'failed', input_path: null, output_path: null }]);
+  expect(existsSync(path.join(dir, 'plugins', 'demo', 'calls'))).toBe(false);
+});
+
+test('an unbound target starts no call: no record, no file, and unavailable is set', async () => {
+  const dir = tempDir('migent-agent-input-unbound-');
+  const caller = callerFor(dir, new FakeClient(), { bind: () => { throw new Error('no target'); } });
+  await expect(caller.invokeAgent('hi')).rejects.toThrow('no target');
+  expect(caller.unavailable).toBe('no target');
+  expect(caller.calls).toHaveLength(0);
+  expect(existsSync(path.join(dir, 'plugins'))).toBe(false);
+});
 
 test('a denying policy gives a denied outcome and starts no provider', async () => {
   const client = new FakeClient();
   const dir = tempDir('migent-agent-deny-');
-  const caller = new AgentCaller({
-    workspace: dir, sessionId: 's', sessionDirectory: dir, pluginId: 'demo', invocationId: 'inv', stageId: '',
-    bind: () => bindTarget({ client: 'fake', model: 'm', options: {} }, registryOf({ fake: client })),
-    deadlineAt: Date.now() + 10_000, signal: new AbortController().signal,
-    policy: { evaluate: () => ({ kind: 'deny', reason: 'no' }) },
-  });
+  const caller = callerFor(dir, client, { policy: { evaluate: () => ({ kind: 'deny', reason: 'no' }) } });
   expect(await caller.invokeAgent('hi')).toEqual({ text: null, error: 'no' });
   expect(client.calls).toHaveLength(0);
-  expect(caller.calls).toMatchObject([{ outcome: 'denied', output_path: null }]);
+  expect(caller.calls).toMatchObject([{ outcome: 'denied', output_path: null, input_path: null }]);
+  expect(existsSync(path.join(dir, 'plugins'))).toBe(false);
 });
 
 test('invokeAgent is offered only when declared and the config has an agent', async () => {
@@ -260,6 +345,12 @@ test('a timeout stops the provider before plugin.failed, and a later call starts
   expect(watch.locked).toEqual([true]);
   const failed = eventsOf(workspace, result.sessionId).find((event) => event.event === 'plugin.failed');
   expect(failed?.data).toMatchObject({ reason: 'timeout', hook: 'session.started' });
+  // The executor reports the deadline as an error result, so the handler returns the response for storage.
+  const timedOut = terminalCall(workspace, result.sessionId, 'plugin.failed');
+  expect(timedOut.call?.input_path).toMatch(/-1\.prompt\.txt$/);
+  expect(timedOut.prompt).toContain('PLUGIN hang');
+  expect(timedOut.call?.output_path).toMatch(/-1\.txt$/);
+  expect(timedOut.output).toBe('');
   expect(alive(Number(readFileSync(pidFile, 'utf8')))).toBe(false);
   expect(client.calls.filter((item) => item.prompt.startsWith('PLUGIN'))).toHaveLength(1);
   await done;
@@ -295,6 +386,10 @@ test('cancellation during a provider call stops the process and records cancelle
   const names = eventsOf(workspace, result.sessionId).map((event) => event.event);
   const failed = eventsOf(workspace, result.sessionId).find((event) => event.event === 'plugin.failed');
   expect(failed?.data.reason).toBe('cancelled');
+  // The cancellation leaves the runtime before a response is stored, so only the prompt is required.
+  const cancelled = terminalCall(workspace, result.sessionId, 'plugin.failed');
+  expect(cancelled.call?.input_path).toMatch(/-1\.prompt\.txt$/);
+  expect(cancelled.prompt).toContain('PLUGIN hang');
   expect(names.indexOf('plugin.failed')).toBeGreaterThan(names.indexOf('plugin.hook_invoked'));
   expect(alive(Number(readFileSync(pidFile, 'utf8')))).toBe(false);
   expect(existsSync(path.join(directoryOf(workspace, result.sessionId), 'session.lock'))).toBe(false);
@@ -328,6 +423,10 @@ test.each([
   expect(failed?.data.agent_calls).toMatchObject([
     { outcome: 'failed', exit_code: 3, client: 'fake', model: 'm1', classification: 'provider', usage: { total: 7 } },
   ]);
+  const failedCall = terminalCall(workspace, id, 'plugin.failed');
+  expect(failedCall.call?.input_path).toMatch(/-1\.prompt\.txt$/);
+  expect(failedCall.prompt).toContain('PLUGIN fail');
+  expect(failedCall.output).toContain('plugin-answer');
   expect(before).toHaveLength(1);
   expect(filesUnder(workspace, id, before[0]?.prefix ?? '')).toEqual(before[0]?.files);
   if (policy === 'ignore') expect(statusOf(workspace, id)).not.toHaveProperty('plugin_holds');

@@ -176,6 +176,16 @@
                     "type": "null"
                   }
                 ]
+              },
+              "input_path": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             }
           }

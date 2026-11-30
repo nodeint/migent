@@ -12,16 +12,27 @@ import { isRecord, parseYamlDocument } from '@nodeint/migent-workflow';
  */
 const TITLE_FILENAME = 'title.json';
 
+/** Who set a title. `manifest` is the creation title in manifest.yaml, which has no record. */
+type TitleSource = 'user' | 'generated' | 'manifest';
+
 interface TitleHistoryEntry {
   title: string;
   changed_at: string;
+  /** The source of the replaced title. Missing on entries written before sources were recorded. */
+  source?: TitleSource;
 }
 
 export interface TitleRecord {
   title: string;
   updated_at: string;
   history: TitleHistoryEntry[];
+  /** A record without `source` reads as `user`. */
+  source?: 'user' | 'generated';
+  plugin?: string;
+  invocation_id?: string;
 }
+
+export type GeneratedTitleResult = { applied: true; title: string } | { applied: false; reason: 'user_title' | 'already_generated' };
 
 export function assertSessionTitle(title: string): void {
   if (title.includes('\n') || title.includes('\r')) {
@@ -44,6 +55,10 @@ function titlePath(sessionDirectory: string): string {
   return path.join(sessionDirectory, TITLE_FILENAME);
 }
 
+function isTitleSource(value: unknown): value is TitleSource {
+  return value === 'user' || value === 'generated' || value === 'manifest';
+}
+
 function parseRecord(text: string): TitleRecord | null {
   let payload: unknown;
   try {
@@ -55,15 +70,19 @@ function parseRecord(text: string): TitleRecord | null {
   if (typeof payload.title !== 'string' || payload.title.trim() === '') return null;
   if (payload.title.includes('\n') || payload.title.includes('\r')) return null;
   const history = Array.isArray(payload.history)
-    ? payload.history.filter(
-        (entry): entry is TitleHistoryEntry =>
-          isRecord(entry) && typeof entry.title === 'string' && typeof entry.changed_at === 'string',
-      )
+    ? payload.history.flatMap((entry): TitleHistoryEntry[] => {
+        if (!isRecord(entry) || typeof entry.title !== 'string' || typeof entry.changed_at !== 'string') return [];
+        const source = isTitleSource(entry.source) ? { source: entry.source } : {};
+        return [{ title: entry.title, changed_at: entry.changed_at, ...source }];
+      })
     : [];
   return {
     title: payload.title,
     updated_at: typeof payload.updated_at === 'string' ? payload.updated_at : '',
     history,
+    ...(payload.source === 'generated' || payload.source === 'user' ? { source: payload.source } : {}),
+    ...(typeof payload.plugin === 'string' ? { plugin: payload.plugin } : {}),
+    ...(typeof payload.invocation_id === 'string' ? { invocation_id: payload.invocation_id } : {}),
   };
 }
 
@@ -119,8 +138,37 @@ export function writeTitleRecord(
     const existing = readTitleRecord(sessionDirectory);
     const previousTitle = effectiveTitleFrom(existing, readManifestTitle(sessionDirectory));
     const history = [...(existing?.history ?? [])];
-    if (previousTitle !== null) history.push({ title: previousTitle, changed_at: now });
-    writeJsonAtomic(file, { title, updated_at: now, history } satisfies TitleRecord);
+    if (previousTitle !== null) {
+      history.push({ title: previousTitle, changed_at: now, source: existing === null ? 'manifest' : (existing.source ?? 'user') });
+    }
+    writeJsonAtomic(file, { title, updated_at: now, history, source: 'user' } satisfies TitleRecord);
     return { previousTitle };
+  });
+}
+
+/**
+ * Write a generated title under the same per-file lock as a rename. Any valid record, user or generated,
+ * wins: nothing is written and the reason is returned. A line break or blank title throws, and the stored
+ * title is trimmed like a rename.
+ */
+export function writeGeneratedTitle(
+  sessionDirectory: string,
+  title: string,
+  origin: { plugin: string; invocationId: string; now: string },
+): GeneratedTitleResult {
+  const { now } = origin;
+  const file = titlePath(sessionDirectory);
+  return withFileLockSync(file, () => {
+    const existing = readTitleRecord(sessionDirectory);
+    if (existing !== null) {
+      return { applied: false, reason: existing.source === 'generated' ? 'already_generated' : 'user_title' };
+    }
+    const normalized = normalizeRenameTitle(title);
+    const manifestTitle = readManifestTitle(sessionDirectory);
+    const history: TitleHistoryEntry[] = manifestTitle === null ? [] : [{ title: manifestTitle, changed_at: now, source: 'manifest' }];
+    writeJsonAtomic(file, {
+      title: normalized, updated_at: now, history, source: 'generated', plugin: origin.plugin, invocation_id: origin.invocationId,
+    } satisfies TitleRecord);
+    return { applied: true, title: normalized };
   });
 }

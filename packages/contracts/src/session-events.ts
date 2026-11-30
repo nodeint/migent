@@ -150,6 +150,7 @@ const agentCall = Type.Object({
   classification: opt(nullableStr()),
   outcome: Type.Union([Type.Literal('succeeded'), Type.Literal('failed'), Type.Literal('denied')]),
   output_path: opt(nullableStr()),
+  input_path: opt(nullableStr()),
 });
 const pluginNote = Type.Object({ level: Type.Union([Type.Literal('info'), Type.Literal('warn')]), text: str() });
 const agentCalls = { agent_calls: opt(Type.Array(agentCall)), notes: opt(Type.Array(pluginNote)) };

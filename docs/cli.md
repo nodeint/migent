@@ -704,7 +704,8 @@ It takes no session lock, so it works in any status, including while a process
 is running the session, and it leaves `task`, `task.md`, events, and lifecycle
 state unchanged. The title is trimmed. A title that is empty or contains a line
 break exits 2 and changes nothing; an unknown session also exits 2. Exit 0 when
-renamed. `--json` prints `{"session_id", "title", "previous_title"}`. See
+renamed. `--json` prints `{"session_id", "title", "previous_title"}`. A rename always wins over a title that a
+plugin generated, and the replaced title stays in the history. See
 [Sessions](sessions.md) for where the title is stored.
 
 `session complete <session-id>` marks a stopped workflow session `completed` when
@@ -800,7 +801,8 @@ session: <id>.` on stderr with exit 0. The JSON snapshot has a `summary` object 
 not UTF-8 or has no valid header line is ignored with a notice on stderr, and `--json` stdout stays one object.
 For a schema 2 session it also prints, on stderr, any drift
 between `status.json` and the fold of the session files. `session follow` prints
-that snapshot and then follows events until a signal. It merges `events.jsonl`
+that snapshot, which shows a generated title, and then follows events until a signal. An applied
+generated title also prints on its `plugin.decision` line as `title: <title>`. It merges `events.jsonl`
 with each execution's `stream.jsonl` in timestamp order. Item traces and
 provider heartbeats are the lines in the stream. `--cursor` is a byte offset
 into `events.jsonl` and skips the snapshot. `0` replays the whole log and every

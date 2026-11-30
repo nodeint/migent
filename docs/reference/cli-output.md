@@ -1644,7 +1644,7 @@ A closed union.
 The core decides and records every effect.
 At most one `artifact` per invocation.
 
-Type: object \| object \| object
+Type: object \| object \| object \| object
 
 | Field | Type | Required | Notes | Description |
 | --- | --- | --- | --- | --- |
@@ -1653,6 +1653,8 @@ Type: object \| object \| object
 | `content` | string | yes | | |
 | `kind` | `"note"` | yes | | |
 | `text` | string | yes | | |
+| `kind` | `"title"` | yes | | |
+| `title` | string | yes | | |
 | `kind` | `"none"` | yes | | |
 
 <a id="plugins-failure-reason-json"></a>
@@ -1745,6 +1747,7 @@ Type: object
 | `uses.artifacts[].fresh` | boolean | no | | |
 | `uses.agents` | boolean | yes | | The plugin calls an agent. Its config entry then needs an `agent`. |
 | `uses.config` | string[] | yes | | Core config keys the plugin reads. |
+| `uses.title` | boolean | no | | The plugin may propose a session title (plugin API 1.4). |
 | `configSchema` | object | yes | | |
 | `defaults` | object | no | | |
 | `defaults.on_error` | [Plugin failure policy](#plugins-on-error-json) | no | | `ignore` records the failure and continues; `stop` blocks the session; `fail` ends the run with exit 1. |

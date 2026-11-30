@@ -33,7 +33,7 @@ while it is updated), and `.deleting/` (sessions being removed).
 ├── workflow.yaml                         # editable workflow draft created by prepare
 ├── workflow.frozen.yaml                  # pinned workflow, roles, and stage targets
 ├── status.json
-├── title.json                            # present after `session rename`
+├── title.json                            # present after `session rename` or a generated title
 ├── task.md                               # task body; written before the first stage
 ├── events.jsonl
 ├── plugins/
@@ -161,8 +161,12 @@ The session-level files have distinct purposes:
   as `unrecorded`. A `create_only` artifact that already exists is `rejected` with reason `exists`.
 - A plugin that declares `uses.agents`, and whose config has an `agent`, can ask for one provider turn with
   `call.agents.invoke`, with no conversation or resume. Each call runs as the `plugin.invoke_agent` operation on the
-  operation runtime. The raw response is stored in `plugins/<id>/calls/<invocation>-<n>.txt`, and the
-  invocation's `plugin.decision` or `plugin.failed` lists the call under `agent_calls`.
+  operation runtime. The framed prompt, which is the plugin's text plus the entry's `description` and
+  `responsibilities`, is stored in `plugins/<id>/calls/<invocation>-<n>.prompt.txt` before the provider starts. The raw
+  response is stored in `plugins/<id>/calls/<invocation>-<n>.txt`. The invocation's `plugin.decision` or
+  `plugin.failed` lists the call under `agent_calls`, with `input_path` and `output_path`. `input_path` is `null`
+  when no prompt file was written, such as a call that a policy denied. Do not put secrets in `description` or
+  `responsibilities`: each call file keeps a copy. A summarizer call stores up to about 128 KiB of prompt.
   The plugin receives only `{ text, error }`. A non-advisory plugin uses the agent target pinned in
   `plugins.frozen`; an advisory plugin resolves the live agent at the call. When the invocation deadline passes or
   the run is cancelled, the provider process is stopped before the failure is recorded, a later call starts no
@@ -188,6 +192,15 @@ The session-level files have distinct purposes:
   is cut at a UTF-8 boundary and marked `truncated`. A file that is not valid UTF-8, or has a NUL byte, is skipped as
   `binary`; a read error is `unreadable`; a file past the total budget is `too_large_total`. The read is recorded as
   snapshot evidence at the current `basis_seq`.
+- The `autotitle` plugin is advisory and opt-in. It needs `plugins.autotitle.enabled: true` and an `agent`; it has no
+  default agent. On `session.started` of a new session (not an activated prepared one) it makes one agent call per
+  session and proposes a title; the core writes it to `title.json` with `source: generated` only when the session has
+  no earlier `title.json`. The first 2,000 characters of the task text are sent to the configured agent. The plugin
+  keeps the first non-blank line of the answer, strips a `Title:` prefix, leading `#` and surrounding quotes, collapses
+  whitespace and cuts at 80 characters on a word boundary, or hard at 80 when the text has no space. A failed call,
+  blank output or nothing left after cleanup records `plugin.failed` and keeps the manifest title. The default
+  `timeout_sec` is 60 seconds. Each call stores its prompt under `plugins/autotitle/calls/`, and its output there
+  when a response was stored; a timeout can end the call before one is.
 - The `summarizer` plugin is advisory and opt-in. It needs `plugins.summarizer.enabled: true` and an `agent`. Each
   trigger makes one agent call and replaces `plugins/summarizer/summary.md`. `triggers` is a list of `completed`,
   `question`, `blocked`, `expired` and `execution`, without duplicates; the default is the first four and `[]` writes
@@ -203,8 +216,14 @@ The session-level files have distinct purposes:
   other files that belong next to it. Stage prompts name this path and the
   session directory. They do not include the task text. The first dispatch
   records a hash of `task.md`. A later change stops the next dispatch.
-- `title.json` is written only by `migent session rename`. It holds the current `title`, `updated_at`,
-  and a `history` of earlier titles with timestamps. The effective title is the `title.json` title,
+- `title.json` is written by `migent session rename` and by the core when a plugin proposes a `title`
+  (plugin API 1.4). It holds the current `title`, `updated_at`, `source` (`user` or `generated`; a record
+  without it counts as `user`), and a `history` of earlier titles with timestamps. A generated record also
+  holds `plugin` and `invocation_id`. Each new history entry has a `source` for the title it replaced:
+  `user`, `generated` or `manifest` (the creation title). Older entries have none. The core accepts a
+  generated title only from `session.started`, only for a session that is not prepared, and only while no
+  `title.json` exists, so a rename always wins and a generated title is written once.
+  The effective title is the `title.json` title,
   then the `title` in `manifest.yaml` (the creation title, never rewritten), then none. A missing or
   invalid `title.json` falls back to the manifest title. Rename takes no session lock, so it works
   during a live run. `session list`, `session show`, and `session follow` apply the effective title

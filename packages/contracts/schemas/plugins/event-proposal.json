@@ -41,6 +41,22 @@
     {
       "type": "object",
       "required": [
+        "kind",
+        "title"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "title"
+        },
+        "title": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
         "kind"
       ],
       "properties": {

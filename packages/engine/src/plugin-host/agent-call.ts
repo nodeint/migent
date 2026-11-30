@@ -31,6 +31,8 @@ export interface AgentCallRecord {
   readonly classification: string | null;
   readonly outcome: 'succeeded' | 'failed' | 'denied';
   readonly output_path: string | null;
+  /** The framed prompt file, or `null` when none was written. Absent in events of older versions. */
+  readonly input_path: string | null;
 }
 
 interface CallInput {
@@ -84,7 +86,15 @@ interface TurnFacts {
 
 function operationFor(
   resolved: ResolvedInvocation,
-  context: { workspace: string; signal: AbortSignal; facts: { value: TurnFacts | null } },
+  context: {
+    workspace: string;
+    signal: AbortSignal;
+    facts: { value: TurnFacts | null };
+    /** Stores the framed prompt before the provider starts; throws when it cannot. */
+    storeInput: (content: string) => void;
+    /** Set only after the input write succeeded. */
+    inputWritten: { value: boolean };
+  },
 ): Operation<CallInput, CallOutput, StoreResponse> {
   return {
     id: INVOKE_AGENT_OPERATION,
@@ -93,6 +103,13 @@ function operationFor(
     producesOutput: (output): output is CallOutput => isRecord(output) && typeof output.text === 'string',
     async handle(input): Promise<HandlerResult<CallOutput, StoreResponse>> {
       const started = Date.now();
+      try {
+        context.storeInput(input.prompt);
+        context.inputWritten.value = true;
+      } catch (caught) {
+        const cause = caught instanceof Error ? caught.message : String(caught);
+        return { kind: 'failed', error: `Could not store the agent call input: ${cause}`, changes: [] };
+      }
       // The signal reaches the kernel through the construction of this handler, never through the request.
       const result: InvokeOnceResult = await invokeOnce(resolved, input.prompt, {
         workspace: context.workspace, timeoutSec: input.timeout_sec, signal: context.signal,
@@ -195,25 +212,39 @@ export class AgentCaller {
     }
   }
 
+  /** The session-relative files of call `index`: its raw response and its framed prompt. */
+  private pathsOf(index: number): { outputPath: string; inputPath: string } {
+    const { pluginId, invocationId } = this.options;
+    const callFile = path.posix.join('plugins', pluginId, 'calls', `${invocationId}-${index}`);
+    return { outputPath: `${callFile}.txt`, inputPath: `${callFile}.prompt.txt` };
+  }
+
+  /** Writes one call file atomically under the session directory. */
+  private store(relative: string, content: string): void {
+    const target = path.join(this.options.sessionDirectory, relative);
+    mkdirSync(path.dirname(target), { recursive: true });
+    writeFileAtomic(target, content);
+  }
+
   private async run(prompt: string, index: number): Promise<PluginAgentResult> {
     const { options } = this;
     if (this.closed || options.signal.aborted) return { text: null, error: NOT_STARTED_ENDED };
     const remainingMs = options.deadlineAt - Date.now();
     if (remainingMs <= 0) return { text: null, error: NOT_STARTED_NO_TIME };
     const resolved = this.bound();
-    const outputPath = path.posix.join('plugins', options.pluginId, 'calls', `${options.invocationId}-${index}.txt`);
+    const { outputPath, inputPath } = this.pathsOf(index);
     const applier: ChangeApplier<StoreResponse> = {
       apply: (changes) => {
-        for (const change of changes) {
-          const target = path.join(options.sessionDirectory, change.path);
-          mkdirSync(path.dirname(target), { recursive: true });
-          writeFileAtomic(target, change.content);
-        }
+        for (const change of changes) this.store(change.path, change.content);
       },
     };
+    const inputWritten = { value: false };
     const facts: { value: TurnFacts | null } = { value: null };
     const runtime = new OperationRuntime<StoreResponse>({
-      operations: [operationFor(resolved, { workspace: options.workspace, signal: options.signal, facts }) as never],
+      operations: [operationFor(resolved, {
+        workspace: options.workspace, signal: options.signal, facts, inputWritten,
+        storeInput: (content) => { this.store(inputPath, content); },
+      }) as never],
       applier,
       ...(options.policy === undefined ? {} : { policy: options.policy }),
     });
@@ -225,7 +256,8 @@ export class AgentCaller {
       exit_code: facts.value?.exit_code ?? null,
       classification: facts.value?.classification ?? null,
       outcome: result.outcome,
-      output_path: result.outcome === 'denied' ? null : outputPath,
+      output_path: result.outcome === 'denied' || !inputWritten.value ? null : outputPath,
+      input_path: inputWritten.value ? inputPath : null,
     });
     try {
       const result = await runtime.run({

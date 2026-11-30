@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+
+- The opt-in `autotitle` plugin (`plugins.autotitle.enabled: true` plus an `agent`) asks an agent for a short title of a
+  new session and stores it in `title.json` with `source: generated`; a rename always wins. Every plugin agent call
+  now stores its prompt under `plugins/<id>/calls/` and lists it as `input_path` in `agent_calls`.
+
 ### Changed
 
 - Role stages may now ask the human by default; set `ask: never` to opt out. `get workflow` reports `ask: "human"` for
