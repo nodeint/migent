@@ -2,16 +2,26 @@
 
 ## Unreleased
 
+## 0.12.0
+
+### Breaking
+
+- Role stages may now ask the human by default; set `ask: never` on any role stage that relied on omitting `ask` to
+  stay non-interactive. `get workflow --json` now reports `ask: "human"` where an omitted `ask` was `null`, so JSON
+  consumers must handle it. ([#194](https://github.com/nodeint/migent/pull/194))
+
 ### Added
 
 - The opt-in `autotitle` plugin (`plugins.autotitle.enabled: true` plus an `agent`) asks an agent for a short title of a
-  new session and stores it in `title.json` with `source: generated`; a rename always wins. Every plugin agent call
-  now stores its prompt under `plugins/<id>/calls/` and lists it as `input_path` in `agent_calls`.
-
-### Changed
-
-- Role stages may now ask the human by default; set `ask: never` to opt out. `get workflow` reports `ask: "human"` for
-  an omitted `ask`. ([#194](https://github.com/nodeint/migent/pull/194))
+  new session and stores it in `title.json` with `source: generated`; a rename always wins. It skips prepared sessions
+  and writes a title only once. ([#195](https://github.com/nodeint/migent/pull/195))
+- Plugin API 1.4 lets a plugin that declares `uses.title` propose a session title from `session.started`; the core
+  applies it unless the session is prepared or already has a valid title record in `title.json`, and records a
+  rejection in that case. A creation title in `manifest.yaml` does not block it and is kept in the title history.
+  ([#195](https://github.com/nodeint/migent/pull/195))
+- Every plugin agent call now writes its framed prompt under `plugins/<id>/calls/` before the provider starts and lists
+  it as `input_path` in `agent_calls`; `input_path` is `null` when no prompt file was written.
+  ([#195](https://github.com/nodeint/migent/pull/195))
 
 ## 0.11.0
 
@@ -147,18 +157,9 @@
   ([CLI](https://github.com/nodeint/migent/blob/main/docs/cli.md#inspect-sessions)).
   ([#139](https://github.com/nodeint/migent/pull/139))
 
-## 0.7.0
-
-### Added
-
-- Once the prompt cache has expired, a resumed role can ask, start fresh or resume anyway.
-  Define a `resume_policies` entry with `cache_ttl`, then set `resume_policy` on an agent or let `default` apply;
-  answer a pending `ask` with `migent session resume <session> <decision>`
-  ([configuration](https://github.com/nodeint/migent/blob/main/docs/agents.md#resume-policies)).
-  ([#135](https://github.com/nodeint/migent/pull/135))
-
 ## Older versions
 
+- [0.7.0](https://github.com/nodeint/migent/releases/tag/v0.7.0)
 - [0.6.0](https://github.com/nodeint/migent/releases/tag/v0.6.0)
 - [0.5.6](https://github.com/nodeint/migent/releases/tag/v0.5.6)
 - [0.5.5](https://github.com/nodeint/migent/releases/tag/v0.5.5)
