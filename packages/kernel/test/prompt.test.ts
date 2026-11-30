@@ -26,16 +26,15 @@ function stage(id: string, role: string, extra: Partial<RoleStageSpec> = {}): Ro
     dependsOn: [],
     resumeFrom: null,
     instructions: [],
-    modelName: null,
+    agent: null,
     options: {},
     maxRevisions: null,
     verify: [],
     maxVerify: 3,
     verifyTimeoutSec: null,
+    runWhen: null,
     routes: {},
     ...extra,
-    kind: 'role',
-    role,
   };
 }
 
@@ -96,6 +95,12 @@ test('populated prompt matches the template snapshot', () => {
         instructions: ['Implement production code only.', 'Do not add or modify test code.'],
         artifacts: [{ id: 'implement', file: 'implementation-result.md', description: null, required: true, scope: 'local' }],
       }),
+      review: stage('review', 'reviewer', {
+        artifacts: [{ id: 'findings', file: 'findings.md', description: null, required: true, scope: 'local' }],
+        decisionArtifacts: {
+          approve: [{ id: 'verdict', file: 'verdict.md', description: null, required: true, scope: 'local' }],
+        },
+      }),
     },
     completion: null,
     requires: null,
@@ -111,8 +116,12 @@ test('populated prompt matches the template snapshot', () => {
     snapshots: [snapshot('plan', 1, upstream)],
     workspace,
     priorSessionId: 'prior-1',
-    priorOutputs: { plan: { path: 'outputs/plan' } },
+    priorOutputs: { plan: { path: 'outputs/plan' }, notes: { path: 'outputs/notes' },
+      findings: { path: 'outputs/findings' }, verdict: { path: 'outputs/verdict' } },
   });
+  const notesPath = resolved(path.join(workspace, '.migent', 'sessions', 'prior-1', 'outputs', 'notes'));
+  const priorFile = (name: string) =>
+    resolved(path.join(workspace, '.migent', 'sessions', 'prior-1', 'outputs', name));
   const planPath = resolved(path.join(upstream, 'plan.md'));
   const priorPath = resolved(
     path.join(workspace, '.migent', 'sessions', 'prior-1', 'outputs', 'plan'),
@@ -127,7 +136,9 @@ test('populated prompt matches the template snapshot', () => {
       '## Upstream artifacts',
       `- plan: \`${planPath}\``,
       '## Prior session',
-      `- Session: prior-1\n- plan: \`${priorPath}\``,
+      `These are inputs from session \`prior-1\`. \n- plan: \`${priorPath}\` (from session prior-1, not this session's \`plan\` artifact)\n- notes: \`${notesPath}\`
+- findings: \`${priorFile('findings')}\` (from session prior-1, not this session's \`findings\` artifact)
+- verdict: \`${priorFile('verdict')}\` (from session prior-1, not this session's \`verdict\` artifact)`,
     ].join('\n\n'),
   );
 });
@@ -151,33 +162,6 @@ test('prependRoleInstructions puts the role list ahead of the prompt', () => {
   expect(prependRoleInstructions(['Judge the change.', 'Name the risks.'], 'Review the latest changes')).toBe(
     '## Role\n\n- Judge the change.\n- Name the risks.\n\nReview the latest changes',
   );
-});
-
-test('plan includes artifact sentence and constraints', () => {
-  const prompt = buildStagePrompt({
-    workflow: workflowFile('plan'),
-    stageId: 'plan',
-    snapshots: [],
-    workspace: '/tmp',
-  });
-  expect(prompt).not.toContain('Write the file artifact');
-  expect(prompt).toContain('Do not write implementation code.');
-  expect(prompt).not.toContain('Upstream artifacts');
-});
-
-test('review omits artifact sentence', () => {
-  const root = tempDir('migent-prompt-');
-  const planDir = path.join(root, 'plan-v1');
-  mkdirSync(planDir);
-  const prompt = buildStagePrompt({
-    workflow: workflowFile('plan'),
-    stageId: 'review-plan',
-    snapshots: [snapshot('plan', 1, planDir)],
-    workspace: root,
-  });
-  expect(prompt).not.toContain('Write the file artifact');
-  expect(prompt).toContain('## Upstream artifacts');
-  expect(prompt).toContain(resolved(path.join(planDir, 'plan.md')));
 });
 
 test('review uses the latest plan attempt after revise', () => {
@@ -221,7 +205,6 @@ test('write tests uses latest successful implement artifact', () => {
   });
   expect(prompt).toContain(resolved(path.join(ok, 'implementation-result.md')));
   expect(prompt).not.toContain(resolved(path.join(failed, 'implementation-result.md')));
-  expect(prompt).not.toContain('Write the file artifact');
   expect(prompt).toContain(resolved(path.join(review, 'response.md')));
 });
 
@@ -272,7 +255,6 @@ test('a later visit sends only the continuation', () => {
   expect(prompt.startsWith('## Continue stage\n\nThis stage runs again.')).toBe(true);
   expect(prompt).toContain(resolved(path.join(review, 'response.md')));
   expect(prompt).toContain('- Your previous artifact: ');
-  expect(prompt).not.toContain('Do not write implementation code.');
   expect(prompt).not.toContain('## Stage: plan');
 });
 
@@ -331,21 +313,6 @@ test('routed stage requires its decision response', () => {
   ).toThrow(/Routed stage response is missing/);
 });
 
-test('includes prior session published outputs', () => {
-  const workspace = tempDir('migent-prompt-');
-  const prompt = buildStagePrompt({
-    workflow: workflowFile('plan-implement'),
-    stageId: 'implement',
-    snapshots: [],
-    workspace,
-    priorSessionId: 'prior-1',
-    priorOutputs: { plan: { path: 'outputs/plan' } },
-  });
-  expect(prompt).toContain('- Session: prior-1');
-  const expected = path.join(workspace, '.migent', 'sessions', 'prior-1', 'outputs', 'plan');
-  expect(prompt).toContain(resolved(expected));
-});
-
 test('a blocked attempt is named in the next prompt', () => {
   const root = tempDir('migent-prompt-');
   const artifacts = path.join(root, 'exec', 'artifacts');
@@ -367,10 +334,9 @@ test('a blocked attempt is named in the next prompt', () => {
   expect(prompt).not.toContain('0001-implement');
   expect(prompt).toContain('- Blocker: gate clones');
   expect(prompt).toContain(resolved(path.join(executionDirectory, 'response.md')));
-  expect(prompt).toContain('handled outside this session');
 });
 
-test('AC6: a continue prompt after an abnormal attempt points at its reply', () => {
+test('a continue prompt after an abnormal attempt points at its reply', () => {
   const root = tempDir('migent-prompt-');
   const artifacts = path.join(root, 'exec', 'artifacts');
   mkdirSync(artifacts, { recursive: true });

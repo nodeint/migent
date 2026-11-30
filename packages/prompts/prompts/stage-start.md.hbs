@@ -20,5 +20,5 @@ After `status: complete`, Migent runs these commands in order. Completion counts
 
 ## Prior session
 
-- Session: {{prior.sessionId}}{{#each prior.outputs}}
-- {{name}}: `{{path}}`{{/each}}{{/if}}
+These are inputs from session `{{prior.sessionId}}`. {{#each prior.outputs}}
+- {{name}}: `{{path}}`{{#if collides}} (from session {{../prior.sessionId}}, not this session's `{{name}}` artifact){{/if}}{{/each}}{{/if}}
