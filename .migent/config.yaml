@@ -32,6 +32,7 @@ roles:
 
 plugins:
   autotitle:
+    enabled: true
     agent:
       model: haiku
   summarizer:
