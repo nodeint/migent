@@ -3,7 +3,7 @@ import path from 'node:path';
 
 import { buildStageReplyPrompt, prependRoleInstructions, renderStageContinue, renderStageStart, renderVerifyRepair } from '@nodeint/migent-prompts';
 import { isRecord } from '@nodeint/migent-workflow';
-import { isRoleStage, isWorkflowV2, routeListsStage, stageArtifactsFor, type StageSpec, VERIFY_ARTIFACT, type WorkflowDocument } from '@nodeint/migent-workflow';
+import { allStageArtifacts, isRoleStage, isWorkflowV2, routeListsStage, stageArtifactsFor, type StageSpec, VERIFY_ARTIFACT, type WorkflowDocument } from '@nodeint/migent-workflow';
 
 import { type ExecutionSnapshot,isArtifactSchema, nonemptyArtifact } from './outputs.js';
 import { currentCompleteByStage, latestCompleteByStage, relevantRouterSnapshots } from './selection-history.js';
@@ -32,7 +32,7 @@ export function buildStagePrompt(input: {
     roleInstructions: input.roleInstructions ?? [],
     constraints: input.workflow.constraints,
     ...continuationContext(input, stage.dependsOn),
-    prior: priorResultContext(input.workspace, input.priorSessionId, input.priorOutputs),
+    prior: priorResultContext(input, declaredArtifactIds(input.workflow)),
   });
 }
 
@@ -281,17 +281,26 @@ function readOutcomeBlocker(filePath: string): string | null {
 }
 
 function priorResultContext(
-  workspace: string,
-  priorSessionId: string | null | undefined,
-  priorOutputs: Readonly<Record<string, unknown>> | null | undefined,
+  input: { workspace: string; priorSessionId?: string | null; priorOutputs?: Readonly<Record<string, unknown>> | null },
+  declaredIds: ReadonlySet<string>,
 ) {
+  const { workspace, priorSessionId, priorOutputs } = input;
   if (!priorSessionId) return null;
-  const outputs: { name: string; path: string }[] = [];
+  const outputs: { name: string; path: string; collides: boolean }[] = [];
   for (const [name, value] of Object.entries(priorOutputs ?? {})) {
     const outputPath = absoluteOutputPath(workspace, priorSessionId, value);
-    if (outputPath) outputs.push({ name, path: outputPath });
+    if (outputPath) outputs.push({ name, path: outputPath, collides: declaredIds.has(name) });
   }
   return { sessionId: priorSessionId, outputs };
+}
+
+/** Artifact ids any stage of the workflow declares, at stage level or under a decision. */
+function declaredArtifactIds(workflow: WorkflowDocument): Set<string> {
+  const ids = new Set<string>();
+  for (const stage of Object.values(workflow.stages)) {
+    for (const { artifact } of allStageArtifacts(stage)) ids.add(artifact.id);
+  }
+  return ids;
 }
 
 function absoluteOutputPath(
