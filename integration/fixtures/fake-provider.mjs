@@ -258,7 +258,16 @@ const prompt = provider === "codex"
       const promptFile = argAfter("--prompt-file");
       return promptFile === undefined ? "" : readFileSync(promptFile, "utf8");
     })();
-const step = takeStep(prompt);
+// Capability probes (`--help`, and `models` for grok) are not turns either: they must not claim a scripted step,
+// or they take a step meant for a later turn and leave that turn without its script.
+const isProbe = args.includes("--help") || args[0] === "models";
+const step = isProbe ? {} : takeStep(prompt);
+// Optional step key `record_prompt`: a file name, relative to --cwd, that receives this process's pid and the prompt it
+// was given. It is written before the step's delay, so a test can tell the process holds that prompt.
+if (typeof step.record_prompt === "string") {
+  const root = argAfter("--cwd") || process.cwd();
+  writeFileSync(path.join(root, step.record_prompt), JSON.stringify({ pid: process.pid, prompt }), "utf8");
+}
 const stage = promptStage(prompt) || (typeof step.stage === "string" ? step.stage : "");
 markSeen(stage);
 if (typeof step.wait_stage === "string" && step.wait_stage) waitForStage(step.wait_stage);
