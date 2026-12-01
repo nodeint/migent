@@ -155,3 +155,12 @@ test('the shared options are accepted and an unknown key is a configuration erro
   expect(issuesOf(shared)).toEqual([]);
   expect(issuesOf({ ...shared, timout_sec: 1 }).map((issue) => issue.message)).toEqual(['plugins.autotitle.timout_sec is not used by Migent.']);
 });
+
+test.each(['autotitle', 'summarizer'])('%s instructions must be a non-blank string', (id) => {
+  const issuesFor = (instructions: unknown) => pluginEntryIssues({
+    plugins: { [id]: { agent: 'fake', instructions } }, manifests: registryManifests(createPluginRegistry()),
+  }).map((issue) => issue.path?.join('.'));
+  expect(issuesFor('Write in French.')).toEqual([]);
+  expect(issuesFor('  ')).toContain(`plugins.${id}.instructions`);
+  expect(issuesFor(5)).toContain(`plugins.${id}.instructions`);
+});

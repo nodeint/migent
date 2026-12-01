@@ -31,7 +31,7 @@ test('cleanTitle cuts hard at 80 when there is no space', () => {
 });
 
 test('buildPrompt cuts the task at 2,000 characters', () => {
-  const prompt = buildTitlePrompt('a'.repeat(3000));
+  const prompt = buildTitlePrompt({ task: 'a'.repeat(3000) });
   expect(prompt.endsWith('a'.repeat(2000))).toBe(true);
   expect(prompt.endsWith('a'.repeat(2001))).toBe(false);
 });
@@ -101,4 +101,27 @@ test('an agent error throws with the provider message', async () => {
 test('output that cleans to nothing throws', async () => {
   const handler = await handlerOf();
   await expect(handler(inputOf('session.created', 't'), callOf({ text: 'Title: ##\n', error: null }).call)).rejects.toThrow(/no usable title/);
+});
+
+test('buildPrompt without instructions keeps the fixed text', () => {
+  expect(buildTitlePrompt({ task: 'Fix login' })).toBe([
+    'You write a short title for a Migent session from its task text.',
+    'Answer with the title only: one line of plain text, no quotes, at most 80 characters.',
+    'Describe what distinguishes this task from others.',
+    '',
+    'Task:',
+    'Fix login',
+  ].join('\n'));
+});
+
+test('buildPrompt places instructions between the fixed lines and the task', () => {
+  expect(buildTitlePrompt({ task: 'Fix login', instructions: 'Write in French.' })).toBe([
+    'You write a short title for a Migent session from its task text.',
+    'Answer with the title only: one line of plain text, no quotes, at most 80 characters.',
+    'Describe what distinguishes this task from others.',
+    'Write in French.',
+    '',
+    'Task:',
+    'Fix login',
+  ].join('\n'));
 });
