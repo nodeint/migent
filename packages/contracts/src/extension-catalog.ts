@@ -18,6 +18,79 @@ export type ExtensionLevel = (typeof EXTENSION_LEVELS)[number];
 /** A plugin id and a claimed key match this pattern. */
 export const EXTENSION_KEY_PATTERN = /^[a-z][a-z0-9_]*$/;
 
+/** The lifecycle points a plugin may register for (plugin API 1.5). */
+export const LIFECYCLE_POINTS = ['execution.starting', 'outcome.proposed', 'stage.unattended'] as const;
+export type LifecyclePoint = (typeof LIFECYCLE_POINTS)[number];
+
+/** How the core treats a declared failure reason: `held_conversation` exits 6, `held_rerun` exits 7. */
+export const REASON_CLASSES = ['held_conversation', 'held_rerun'] as const;
+export type ReasonClass = (typeof REASON_CLASSES)[number];
+
+/** Traits of a declared event kind, in the vocabulary of `EventKindTraits`. Each defaults to false. */
+export interface DeclaredEventTraits {
+  readonly folds?: boolean;
+  readonly skipsStatusWrite?: boolean;
+  readonly stderr?: boolean;
+  readonly stream?: boolean;
+}
+
+export interface DeclaredEvent {
+  readonly kind: string;
+  /** The schema of the whole event record, as in `SESSION_EVENT_SCHEMAS`. */
+  readonly schema: TSchema;
+  readonly traits?: DeclaredEventTraits;
+}
+
+/** Turn and artifact file names, report linking, and prompt labels a plugin declares. */
+export interface DeclaredFiles {
+  /** Reserved names: an artifact `file` may not equal one. */
+  readonly names: readonly string[];
+  /** The report file name and the dotted pointer inside the progress field used by failure reporting. */
+  readonly report?: { readonly file: string; readonly pointer: string };
+  /** Label for a completed dependency or a router whose trigger key is set. */
+  readonly upstream_label?: string;
+  /** Label of the CLI line printed for a `held_rerun` stop. */
+  readonly cli_label?: string;
+}
+
+export interface DeclaredTurnKind {
+  readonly plain: string;
+  readonly handoff: string;
+}
+
+/** One field in the detached workflow view. The strict path supplies only `valid`. */
+export type RuleField<T> =
+  | { readonly state: 'valid'; readonly value: T }
+  | { readonly state: 'invalid' }
+  | { readonly state: 'absent' };
+
+export interface RuleStageView {
+  readonly id: string;
+  readonly index: number;
+  readonly has_role: RuleField<boolean>;
+  readonly depends_on: RuleField<readonly string[]>;
+  /** Route targets of every decision, `complete` included. */
+  readonly routes: RuleField<readonly string[]>;
+  readonly run_when: RuleField<boolean>;
+  /** The entry's raw stage keys present on the stage. */
+  readonly keys: Readonly<Record<string, RuleField<unknown>>>;
+}
+
+export interface RuleView {
+  readonly schema_version: number;
+  /** Legacy `completion.stage` before schema 2, else null. */
+  readonly completion_stage: string | null;
+  readonly stages: readonly RuleStageView[];
+  /** True when every declared stage is in `stages`. Always true on the strict path. */
+  readonly complete: boolean;
+}
+
+export interface RuleProblem {
+  readonly message: string;
+  readonly path: readonly (string | number)[];
+  readonly code?: string;
+}
+
 export interface PluginExtension {
   /** Plugin id. Matches `EXTENSION_KEY_PATTERN`; at most one entry per plugin. */
   readonly plugin: string;
@@ -25,6 +98,28 @@ export interface PluginExtension {
   readonly version: number;
   /** At most one object schema per level. Its property names are the keys the plugin claims there. */
   readonly fields: { readonly [Level in ExtensionLevel]?: TObject };
+  /** The stage key whose non-null value triggers each lifecycle point for a stage. */
+  readonly triggers?: { readonly [Point in LifecyclePoint]?: string };
+  /** A role-less stage is unattended when exactly one entry's trigger is set. Executions record `execution_kind`. */
+  readonly unattended?: { readonly trigger: string; readonly execution_kind: string };
+  readonly events?: readonly DeclaredEvent[];
+  /** Failure reasons the plugin may set, with the class that drives scheduling and exit codes. */
+  readonly reasons?: Readonly<Record<string, ReasonClass>>;
+  readonly files?: DeclaredFiles;
+  /** The top-level `execution.json` field the plugin writes through `progress`. */
+  readonly progress_field?: string;
+  readonly turn_kinds?: Readonly<Record<string, DeclaredTurnKind>>;
+  /** Pure semantic rules over the detached workflow view. Runs on every load path. */
+  readonly rules?: (view: RuleView) => readonly RuleProblem[];
+  /** `rules` replaces the generic schema issues for the entry's keys. */
+  readonly diagnostics?: 'rules';
+  /** A non-null value of any key while the plugin is disabled or unregistered is refused. */
+  readonly enforced?: boolean;
+  /** Historical description of freezes written before the plugin took over its keys. Immutable. */
+  readonly legacy?: {
+    readonly keys: readonly string[];
+    readonly unattended: { readonly trigger: string; readonly execution_kind: string } | null;
+  };
 }
 
 export type ExtensionCatalog = readonly PluginExtension[];

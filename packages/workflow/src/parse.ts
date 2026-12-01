@@ -4,12 +4,14 @@ import type { ExtensionCatalog } from '@nodeint/migent-contracts';
 import { PLUGIN_EXTENSIONS } from '@nodeint/migent-contracts';
 
 import { buildArtifactsV7, outputOfArtifact, parseCompletion, parseTopLevelOutputs, validateVerifyPaths } from './artifacts.js';
+import { catalogRuleProblems, reservedArtifactNames, reservedProducesProblem, strictRuleView } from './catalog-rules.js';
 import { SCHEMA_V2, SCHEMA_V3, SCHEMA_V4_DOWNSTREAM, SCHEMA_V5, SCHEMA_V7_ARTIFACTS } from './constants.js';
 import { stageErrorPath, UNKNOWN_KEYS_ERROR_SCHEMA_VERSION, unknownWorkflowKeys, workflowErrorPath, workflowRuleCode } from './diagnostics.js';
 import { ConfigurationError } from './errors.js';
 import { groupExtensions, workflowExtensionIssues,type WorkflowParseOptions } from './extensions.js';
 import { conditionalStages, validateConditionalStages, validateStageGraph } from './graph.js';
-import type { ArtifactSpec, StageSpec, WorkflowDocument, WorkflowDownstream, WorkflowOutput, WorkflowRequires } from './model.js';
+import type { RuleSource } from './graph-view.js';
+import type { ArtifactSpec, StageSpec, WorkflowCompletion, WorkflowDocument, WorkflowDownstream, WorkflowOutput, WorkflowRequires } from './model.js';
 import { isPathReference,SCHEMA_VERSION, VERIFY_ARTIFACT } from './model.js';
 import { documentVersion, isRecord } from './record.js';
 import { stageSpecSchema, workflowDocumentSchema, workflowRequiresSchema } from './schema.js';
@@ -61,10 +63,13 @@ function parseWorkflowMappingUnchecked(
       ? parseCompletion(data.completion, stages)
       : null;
   const { registry, outputs } = version7
-    ? parseArtifactsV7(data, stages)
+    ? parseArtifactsV7(data, stages, reservedArtifactNames(catalog))
     : parseLegacyOutputs(data, stages, version2);
-  const concurrency = version2 ? parseConcurrency(data) : undefined;
-  validateVerifyPaths(stages, completion, version2);
+  const concurrency = readConcurrency(data, version2);
+  validateStageRules(
+    { catalog, stages, completion },
+    { data, schemaVersion, completionStage: completion?.stage ?? null, complete: true },
+  );
   const documentExtensions = groupExtensions(catalog, 'workflow', data);
   const document: WorkflowDocument = workflowDocumentSchema.parse({
     id: workflowId,
@@ -82,6 +87,28 @@ function parseWorkflowMappingUnchecked(
   });
   if (unknown.length > 0) document.warnings = unknown;
   return document;
+}
+
+function readConcurrency(
+  data: Record<string, unknown>,
+  version2: boolean,
+): ReturnType<typeof parseConcurrency> | undefined {
+  return version2 ? parseConcurrency(data) : undefined;
+}
+
+/** Runs the cross-stage rules. The first catalog rule problem throws with its message, path, and code. */
+function validateStageRules(
+  parsed: { catalog: ExtensionCatalog; stages: Record<string, StageSpec>; completion: WorkflowCompletion | null },
+  source: RuleSource,
+): void {
+  const { catalog, stages, completion } = parsed;
+  validateVerifyPaths(stages, completion, source.schemaVersion >= SCHEMA_V2);
+  const [first] = catalogRuleProblems(catalog, source, (entry) => strictRuleView(entry, source, stages));
+  if (first === undefined) return;
+  throw new ConfigurationError(first.message, {
+    ...(first.code === undefined ? {} : { code: first.code }),
+    path: [...first.path],
+  });
 }
 
 /** Each top-level key rule: the error it raises when `applies` holds for the document. */
@@ -132,8 +159,12 @@ interface ParsedOutputs {
 }
 
 /** Reads the schema 7 artifact registry and assigns each stage its artifacts. */
-function parseArtifactsV7(data: Record<string, unknown>, stages: Record<string, StageSpec>): ParsedOutputs {
-  const built = buildArtifactsV7(data, conditionalStages(stages));
+function parseArtifactsV7(
+  data: Record<string, unknown>,
+  stages: Record<string, StageSpec>,
+  reserved: readonly string[],
+): ParsedOutputs {
+  const built = buildArtifactsV7(data, conditionalStages(stages), reserved);
   const [first] = built.problems;
   if (first !== undefined) throw new ConfigurationError(first.message, { code: first.code, path: first.path });
   for (const [stageId, found] of built.perStage) {
@@ -274,11 +305,21 @@ function parseVerifyStage(
   });
 }
 
+/** A legacy `produces` artifact may not take a name the catalog reserves for the stage's triggers. */
+function assertProducesAllowed(
+  catalog: ExtensionCatalog,
+  item: Record<string, unknown>,
+  produced: { stageId: string; artifact: string | null },
+): void {
+  const reserved = reservedProducesProblem(catalog, item, produced);
+  if (reserved !== null) throw new ConfigurationError(reserved);
+}
+
 /** Parses a stage that runs a role; routes are resolved later, once every stage is known. */
 function parseRoleStage(
   item: Record<string, unknown>,
   common: StageCommonFields,
-  versions: Pick<ParseStagesVersions, 'version3' | 'version5' | 'version7'>,
+  versions: Pick<ParseStagesVersions, 'version3' | 'version5' | 'version7' | 'catalog'>,
 ): StageSpec {
   const { stageId, description, dependsOn, verify, runWhen } = common;
   const { version3 = false, version5 = false, version7 = false } = versions;
@@ -292,6 +333,7 @@ function parseRoleStage(
       `stages.${stageId}.produces.artifact cannot be ${VERIFY_ARTIFACT} on a stage with verify.`,
     );
   }
+  assertProducesAllowed(versions.catalog ?? PLUGIN_EXTENSIONS, item, { stageId, artifact });
   return stageSpecSchema.parse({
     kind: 'role',
     id: stageId,

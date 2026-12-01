@@ -15,10 +15,11 @@ import { stringify } from 'yaml';
 import { FIRST_SESSION_SUFFIX, TURN_PAD_WIDTH } from './constants.js';
 import { sessionEventLog } from './event-log.js';
 import { type PluginFreezeInput, recordPluginsFrozen } from './freeze-plugins.js';
+import { requireLiveWorkflow } from './live-workflow.js';
 import { completedPriorStatus, resolveHandoff, snapshotHandoff } from './next-handoff.js';
 import { corruptStatusMessage, readStatusFileState } from './query.js';
 import { readSessionManifest } from './session-fold-read.js';
-import { renderWorkflowSource, requireLiveWorkflow, writeWorkflowFreeze } from './session-freeze.js';
+import { renderWorkflowSource, writeWorkflowFreeze } from './session-freeze.js';
 import { createNumericSessionDirectory, quotedSessionId } from './session-id.js';
 import { SessionLock, sessionLockHeldLocally } from './session-lock.js';
 import { SessionStore } from './session-store.js';
@@ -126,7 +127,7 @@ export function createWorkflowSession(
   options: CreateWorkflowSessionOptions,
 ): string {
   const { task, priorSessionId, resolveClient, plugins, extensions } = options;
-  const workflow = loadNamedWorkflow(workspace, workflowId);
+  const workflow = loadNamedWorkflow(workspace, workflowId, extensions === undefined ? {} : { extensions });
   const resolvedId = workflow.id;
   const resolvedPrior = resolvePriorSessionId(workspace, workflow, priorSessionId);
   const handoff = resolveHandoff(workspace, workflow.id, resolvedPrior);
@@ -176,13 +177,15 @@ export interface CreatePreparedSessionInput {
   readonly title: string;
   readonly workflowId: string;
   readonly priorSessionId?: string | null;
+  /** The catalog the workflow is parsed against. Defaults to `PLUGIN_EXTENSIONS`. */
+  readonly extensions?: ExtensionCatalog;
 }
 
 export function createPreparedSession(workspace: string, input: CreatePreparedSessionInput): string {
-  const { title, workflowId, priorSessionId } = input;
+  const { title, workflowId, priorSessionId, extensions } = input;
   const sessionTitle = title.trim();
   assertSessionTitle(sessionTitle);
-  const workflow = loadNamedWorkflow(workspace, workflowId);
+  const workflow = loadNamedWorkflow(workspace, workflowId, extensions === undefined ? {} : { extensions });
   const resolvedId = workflow.id;
   const resolvedPrior = resolvePriorSessionId(workspace, workflow, priorSessionId);
   const sessionsDirectory = path.join(workspace, '.migent', 'sessions');
@@ -226,9 +229,9 @@ export function createPreparedSession(workspace: string, input: CreatePreparedSe
 export function activatePreparedSession(
   workspace: string,
   sessionId: string,
-  freezeOptions: { resolveClient?: ClientRegistry; plugins?: PluginFreezeInput } = {},
+  freezeOptions: { resolveClient?: ClientRegistry; plugins?: PluginFreezeInput; extensions?: ExtensionCatalog } = {},
 ): void {
-  const { resolveClient, plugins } = freezeOptions;
+  const { resolveClient, plugins, extensions } = freezeOptions;
   requireTaskBody(workspace, sessionId);
   const sessionDirectory = path.join(workspace, '.migent', 'sessions', sessionId);
   const statusPath = path.join(sessionDirectory, 'status.json');
@@ -236,7 +239,8 @@ export function activatePreparedSession(
   if (read.state === 'corrupt') throw new ConfigurationError(corruptStatusMessage(statusPath));
   if (read.state === 'missing') throw new ConfigurationError(`Session not found: ${sessionId}.`);
   const manifest = readSessionManifest(sessionDirectory);
-  const workflow = requireLiveWorkflow(workspace, manifest.workflowPath, manifest.workflowId);
+  const live = { workflowPath: manifest.workflowPath, workflowId: manifest.workflowId };
+  const workflow = requireLiveWorkflow(workspace, live, extensions === undefined ? {} : { extensions });
   if (
     manifest.workflowPath === relativeWorkflowPath(sessionId) &&
     manifest.workflowId &&
@@ -250,7 +254,7 @@ export function activatePreparedSession(
   const handoff = resolveHandoff(workspace, workflow.id, prior);
   withSessionLock(sessionDirectory, () => {
     const snapshot = snapshotHandoff(sessionDirectory, handoff);
-    const frozen = writeWorkflowFreeze(sessionDirectory, { workspace, workflow, resolveClient, plugins });
+    const frozen = writeWorkflowFreeze(sessionDirectory, { workspace, workflow, resolveClient, plugins, extensions });
     sessionEventLog.record(sessionDirectory, {
       event: 'handoff.bound', timestamp: utcNow(), data: { handoff: snapshot, hash: frozen.hash },
     });

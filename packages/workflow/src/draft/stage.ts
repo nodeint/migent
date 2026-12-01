@@ -1,5 +1,7 @@
+import type { ExtensionCatalog } from '@nodeint/migent-contracts';
 
 import { legacyArtifacts } from '../artifacts.js';
+import { reservedProducesProblem } from '../catalog-rules.js';
 import { DEFAULT_MAX_VERIFY } from '../constants.js';
 import { stageErrorPath, workflowRuleCode } from '../diagnostics.js';
 import type { DraftStage, DraftUnit } from '../draft/problems.js';
@@ -21,6 +23,8 @@ interface CollectedDecision {
 
 /** What every stage read shares: the schema version flags, the declared stage ids, and the problem sink. */
 export interface DraftStageContext {
+  /** The extension catalog whose declared names and triggers the stage rules read. Defaults to none. */
+  readonly catalog?: ExtensionCatalog;
   readonly version2: boolean;
   readonly version3: boolean;
   readonly version5: boolean;
@@ -370,6 +374,7 @@ function readStageArtifact(
   ) {
     report(`stages.${stageId}.produces.artifact cannot be ${VERIFY_ARTIFACT} on a stage with verify.`);
   }
+  reportReservedProduces(reader, { kind, artifact });
   return artifact;
 }
 
@@ -415,6 +420,18 @@ function readRoleOnlyFields(
     ? read(() => stageMaxRevisions(rawItem, stageId))
     : { state: 'absent', value: null };
   return { instructions, agent, options, maxRevisions };
+}
+
+/** Reports a legacy `produces` name the catalog reserves, unless the hard-coded verify rule already did. */
+function reportReservedProduces(
+  reader: StageReader,
+  found: { kind: DraftStage['kind']; artifact: DraftUnit<string | null> },
+): void {
+  const { rawItem, stageId, context, report } = reader;
+  if (found.kind !== 'role' || found.artifact.state === 'invalid' || context.catalog === undefined) return;
+  const reserved = reservedProducesProblem(context.catalog, rawItem, { stageId, artifact: found.artifact.value });
+  const hardCoded = `stages.${stageId}.produces.artifact cannot be ${VERIFY_ARTIFACT} on a stage with verify.`;
+  if (reserved !== null && reserved !== hardCoded) report(reserved);
 }
 
 /** Reads `max_verify` and `verify_timeout`, still checking each one when `verify` itself is unreadable. */

@@ -1,6 +1,8 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 
+import type { ExtensionCatalog } from '@nodeint/migent-contracts';
+
 import { catalogEntryFromDocument, checkWorkflowCatalog } from './catalog.js';
 import { ConfigurationError } from './errors.js';
 import type { StageSpec, WorkflowCatalog, WorkflowDocument } from './model.js';
@@ -17,6 +19,8 @@ export function workflowsDirectory(workspace: string): string {
 /** `quiet` keeps authoring warnings off stderr; they remain on `document.warnings`. */
 export interface LoadWorkflowOptions {
   quiet?: boolean;
+  /** The extension catalog the workflow is parsed against. Defaults to `PLUGIN_EXTENSIONS`. */
+  extensions?: ExtensionCatalog;
 }
 
 export function loadNamedWorkflow(
@@ -66,7 +70,8 @@ export function loadWorkflowDocument(filePath: string, options: LoadWorkflowOpti
   }
   const data = parseYamlDocument(text);
   if (!isRecord(data)) throw new ConfigurationError(`Workflow must be a mapping: ${filePath}`);
-  const document = parseWorkflowMapping(data, filePath);
+  const { extensions } = options;
+  const document = parseWorkflowMapping(data, filePath, extensions === undefined ? {} : { extensions });
   if (options.quiet !== true) for (const warning of document.warnings ?? []) warnOnce(`${path.basename(filePath)}: ${warning}`);
   return document;
 }

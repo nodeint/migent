@@ -1,9 +1,10 @@
 
-import { ARTIFACT_ID_PATTERN, isValid,WorkflowArtifact } from '@nodeint/migent-contracts';
+import { ARTIFACT_ID_PATTERN, completionPoints, dependencyClosure, isValid, WorkflowArtifact } from '@nodeint/migent-contracts';
 
+import { SCHEMA_V2 } from './constants.js';
 import type { DraftUnit } from './draft/problems.js';
 import { ConfigurationError } from './errors.js';
-import { dependencyClosure, isLeafStage, routeTargets } from './graph.js';
+import { strictGraphView } from './graph-view.js';
 import type { ArtifactSpec, StageArtifact, StageSpec, WorkflowCompletion, WorkflowOutput } from './model.js';
 import { VERIFY_ARTIFACT } from './model.js';
 import { isRecord, pyRepr } from './record.js';
@@ -114,6 +115,7 @@ interface StageArtifactScope {
   readonly stageField: string;
   readonly filesInStage: Map<string, string>;
   readonly localIds: Set<string>;
+  readonly reserved: readonly string[];
 }
 
 /**
@@ -125,12 +127,13 @@ interface StageArtifactScope {
 export function buildArtifactsV7(
   data: Record<string, unknown>,
   conditional: ReadonlyMap<string, string>,
+  reserved: readonly string[] = [],
 ): ArtifactBuild {
   const problems: ArtifactProblem[] = [];
   const fail: FailArtifact = (message, at) => {
     problems.push({ code: 'invalid-artifact', message, path: at });
   };
-  const declared = readArtifactRegistry(data.artifacts, fail);
+  const declared = readArtifactRegistry(data.artifacts, fail, reserved);
   const producers: ArtifactProducers = new Map();
   const perStage: ArtifactBuild['perStage'] = new Map();
   const rawStages = Array.isArray(data.stages) ? data.stages : [];
@@ -146,6 +149,7 @@ export function buildArtifactsV7(
       stageField: `stages.${stageId}`,
       filesInStage: new Map(),
       localIds: new Set(),
+      reserved,
     };
     perStage.set(stageId, collectStageArtifactEntry(scope, rawStage, ['stages', index]));
   });
@@ -157,7 +161,7 @@ export function buildArtifactsV7(
 function readArtifactDefinition(
   id: string,
   body: unknown,
-  where: { label: string; at: ArtifactPath; fail: FailArtifact },
+  where: ArtifactWhere,
 ): StageArtifact | null {
   const { label, at, fail } = where;
   if (!ARTIFACT_ID.test(id)) {
@@ -189,7 +193,7 @@ function readArtifactDefinition(
   };
 }
 
-type ArtifactWhere = { label: string; at: ArtifactPath; fail: FailArtifact };
+type ArtifactWhere = { label: string; at: ArtifactPath; fail: FailArtifact; reserved: readonly string[] };
 
 const INVALID = Symbol('invalid');
 
@@ -211,10 +215,10 @@ function checkArtifactKeys(body: Record<string, unknown>, { label, at, fail }: A
 }
 
 /** Reads the artifact `file`, which must be a plain filename other than the verify artifact. */
-function readArtifactFile(body: Record<string, unknown>, { label, at, fail }: ArtifactWhere): string | null {
+function readArtifactFile(body: Record<string, unknown>, { label, at, fail, reserved }: ArtifactWhere): string | null {
   try {
     const file = filename(body.file, `${label}.file`);
-    if (file === VERIFY_ARTIFACT) throw new ConfigurationError(`${label}.file cannot be ${VERIFY_ARTIFACT}.`);
+    if (file === VERIFY_ARTIFACT || reserved.includes(file)) throw new ConfigurationError(`${label}.file cannot be ${file}.`);
     return file;
   } catch (error) {
     fail(error instanceof Error ? error.message : String(error), [...at, 'file']);
@@ -236,7 +240,11 @@ function readOptionalArtifactField<K extends keyof OptionalArtifactFields>(
 }
 
 /** Reads the top-level `artifacts` registry, rejecting two artifacts that share one file. */
-function readArtifactRegistry(rawRegistry: unknown, fail: FailArtifact): Map<string, StageArtifact> {
+function readArtifactRegistry(
+  rawRegistry: unknown,
+  fail: FailArtifact,
+  reserved: readonly string[],
+): Map<string, StageArtifact> {
   const declared = new Map<string, StageArtifact>();
   if (rawRegistry === undefined || rawRegistry === null) return declared;
   const registryError = containerError(DOCUMENT_FIELD_SCHEMAS.artifacts, rawRegistry, 'artifacts');
@@ -246,7 +254,7 @@ function readArtifactRegistry(rawRegistry: unknown, fail: FailArtifact): Map<str
   }
   const files = new Map<string, string>();
   for (const [id, body] of Object.entries(rawRegistry)) {
-    const definition = readArtifactDefinition(id, body, { label: `artifacts.${id}`, at: ['artifacts', id], fail });
+    const definition = readArtifactDefinition(id, body, { label: `artifacts.${id}`, at: ['artifacts', id], fail, reserved });
     if (definition === null) continue;
     const clash = files.get(definition.file);
     if (clash !== undefined) {
@@ -319,7 +327,7 @@ function collectInlineArtifact(
   { field, at }: { field: string; at: ArtifactPath },
 ): StageArtifact | null {
   const itemAt = [...at, id];
-  const definition = readArtifactDefinition(id, definitionBody, { label: `${field}.${id}`, at: itemAt, fail: scope.fail });
+  const definition = readArtifactDefinition(id, definitionBody, { label: `${field}.${id}`, at: itemAt, fail: scope.fail, reserved: scope.reserved });
   if (definition === null) return null;
   if (scope.declared.has(id) || scope.localIds.has(id)) {
     scope.fail(`${field}.${id}: artifact id collides with ${scope.declared.has(id) ? 'a top-level artifact' : 'another inline artifact of this stage'}.`, itemAt);
@@ -437,12 +445,17 @@ export function validateVerifyPaths(
   completion: WorkflowCompletion | null,
   version2 = false,
 ): void {
-  const points = completionPoints(stages, completion, version2);
+  const view = strictGraphView(stages, {
+    schemaVersion: version2 ? SCHEMA_V2 : 1,
+    completionStage: completion?.stage ?? null,
+    complete: true,
+  });
+  const points = completionPoints(view, 'stage');
   if (points.size === 0) return;
   for (const stage of Object.values(stages)) {
     if (stage.verify.length === 0) continue;
     const missed = [...points].find(
-      (point) => point !== stage.id && !dependencyClosure(stages, point).has(stage.id),
+      (point) => point !== stage.id && !dependencyClosure(view, point).has(stage.id),
     );
     if (missed !== undefined) {
       throw new ConfigurationError(
@@ -450,19 +463,4 @@ export function validateVerifyPaths(
       );
     }
   }
-}
-
-/** The stages from which a run can complete. */
-function completionPoints(
-  stages: Record<string, StageSpec>,
-  completion: WorkflowCompletion | null,
-  version2: boolean,
-): Set<string> {
-  const points = new Set<string>();
-  if (!version2 && completion !== null) points.add(completion.stage);
-  for (const stage of Object.values(stages)) {
-    if (Object.values(stage.routes).some((value) => routeTargets(value).includes('complete'))) points.add(stage.id);
-    if (version2 && isLeafStage(stages, stage)) points.add(stage.id);
-  }
-  return points;
 }

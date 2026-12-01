@@ -4,6 +4,7 @@ import { PLUGIN_EXTENSIONS } from '@nodeint/migent-contracts';
 
 import { buildArtifactsV7 } from '../artifacts.js';
 import type { WorkflowCatalogEntry } from '../catalog.js';
+import { catalogRuleProblems, draftRuleView, reservedArtifactNames } from '../catalog-rules.js';
 import { SCHEMA_V2, SCHEMA_V3, SCHEMA_V4_DOWNSTREAM, SCHEMA_V5, SCHEMA_V7_ARTIFACTS } from '../constants.js';
 import { UNKNOWN_KEYS_ERROR_SCHEMA_VERSION, unknownWorkflowKeyEntries, workflowRuleCode } from '../diagnostics.js';
 import { collectGraphProblems, draftConditionalStages } from '../draft/graph.js';
@@ -14,6 +15,7 @@ import { draftPathFor, DraftProblems, draftUnit } from '../draft/problems.js';
 import type { DraftStageContext } from '../draft/stage.js';
 import { collectStage, collectStringItems } from '../draft/stage.js';
 import { workflowExtensionIssues,type WorkflowParseOptions } from '../extensions.js';
+import type { RuleSource } from '../graph-view.js';
 import type { WorkflowRequires } from '../model.js';
 import { SCHEMA_VERSION } from '../model.js';
 import { documentId, parseConcurrency, parseRequires, parseWorkflowMapping } from '../parse.js';
@@ -70,11 +72,11 @@ function collectDraftBody(data: Record<string, unknown>, context: DraftBodyConte
   const rawStages: unknown[] = Array.isArray(data.stages) ? data.stages : [];
   const stagesDeclared = rawStages.length > 0;
   const { declaredStageIds, duplicateIndexes } = scanDeclaredStageIds(rawStages);
-  const stageContext = { version2, version3, version5, version7, declaredIds: declaredStageIds, problems };
+  const stageContext = { version2, version3, version5, version7, declaredIds: declaredStageIds, problems, catalog };
   const stages = collectDraftStages(rawStages, duplicateIndexes, stageContext);
 
   const outputContext = { declaredIds: declaredStageIds, problems };
-  const outputs = collectDraftOutputs(data, stages, { version2, version7, ...outputContext });
+  const outputs = collectDraftOutputs(data, stages, { version2, version7, catalog, ...outputContext });
   const downstream = schemaVersion >= SCHEMA_V4_DOWNSTREAM
     ? collectDownstream(data.downstream, outputs, problems)
     : { sectionValid: true, entries: [] };
@@ -99,6 +101,14 @@ function collectDraftBody(data: Record<string, unknown>, context: DraftBodyConte
     },
   );
 
+  collectCatalogRuleProblems(catalog, stages, {
+    data,
+    schemaVersion,
+    completionStage: completion.stage,
+    complete: stages.length === rawStages.length,
+    problems,
+  });
+
   return finishWorkflowDraft(data, { problems, catalog }, {
     ...emptyResult(schemaVersion),
     stagesDeclared,
@@ -110,6 +120,18 @@ function collectDraftBody(data: Record<string, unknown>, context: DraftBodyConte
     outputsComplete: outputs.complete,
     catalogEntry: catalogEntryOfDraft(source, { id: idUnit, stagesDeclared, requires, downstream: downstream.entries }),
   });
+}
+
+/** The semantic rules of every catalog entry over what the draft could read, reported with each problem's own path. */
+function collectCatalogRuleProblems(
+  catalog: ExtensionCatalog,
+  stages: readonly DraftStage[],
+  input: RuleSource & { problems: DraftProblems },
+): void {
+  const { problems, ...source } = input;
+  for (const problem of catalogRuleProblems(catalog, source, (entry) => draftRuleView(entry, source, stages))) {
+    problems.addMessage(problem.code ?? workflowRuleCode(problem.message), problem.message, [...problem.path]);
+  }
 }
 
 interface SchemaFlags {
@@ -275,11 +297,12 @@ function collectDraftOutputs(
   context: {
     readonly version2: boolean;
     readonly version7: boolean;
+    readonly catalog: ExtensionCatalog;
     readonly declaredIds: ReadonlySet<string>;
     readonly problems: DraftProblems;
   },
 ): CollectedOutputs {
-  const { version2, version7, declaredIds, problems } = context;
+  const { version2, version7, declaredIds, problems, catalog } = context;
   const outputs: CollectedOutputs = version2 && !version7
     ? collectOutputs(data.outputs, stages, { declaredIds, problems })
     : { sectionValid: true, complete: true, names: new Set(), values: [], indexes: [] };
@@ -293,7 +316,7 @@ function collectDraftOutputs(
     const message = 'outputs was removed in schema_version 7. Declare artifacts and run `migent migrate`.';
     problems.addMessage('invalid-artifact', message, ['outputs']);
   }
-  const built = buildArtifactsV7(data, draftConditionalStages(stages, declaredIds));
+  const built = buildArtifactsV7(data, draftConditionalStages(stages), reservedArtifactNames(catalog));
   for (const problem of built.problems) problems.addMessage(problem.code, problem.message, problem.path);
   const names = new Set(Object.keys(isRecord(data.artifacts) ? data.artifacts : {}));
   return {

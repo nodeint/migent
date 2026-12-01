@@ -1,8 +1,10 @@
 import type { TSchema } from 'typebox';
 
 import * as O from './cli-output.js';
+import { eventRegistry } from './event-kinds.js';
+import { PLUGIN_EXTENSIONS } from './extension-catalog.js';
 import { LegacyLifecycleEvent, LifecycleEventV2, ProviderStreamRecord, ResumeDecidedData, ResumeExpiredData, SealedMetricsCurrent, SealedMetricsHistorical } from './known-shapes.js';
-import { SESSION_EVENT_SCHEMAS, SessionEvent } from './session-events.js';
+import { SessionEvent } from './session-events.js';
 import { ExecutionInput, ExecutionQuestions, SessionDiagnostics, SessionExecution, SessionLockFile, SessionManifest, SessionMetrics, SessionMetricsLegacy, SessionNext, SessionQuestions, SessionRecommendations, SessionStatusFile } from './session-files.js';
 
 export type Framing = 'document' | 'json-lines';
@@ -129,8 +131,9 @@ export interface SessionEventEntry {
   class: 'known';
 }
 
-/** Every event name written to `events.jsonl`, in documentation order. */
-export const SESSION_EVENTS: readonly SessionEventEntry[] = SESSION_EVENT_SCHEMAS.map((entry) => ({ ...entry, class: 'known' as const }));
+/** Every event name written to `events.jsonl`, in documentation order: the core kinds, then the declared ones. */
+export const SESSION_EVENTS: readonly SessionEventEntry[] = eventRegistry(PLUGIN_EXTENSIONS)
+  .map(({ event, schema }) => ({ event, schema, class: 'known' as const }));
 
 export interface SessionEventTemplate {
   /** Producer source file, relative to the repository root. */

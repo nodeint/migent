@@ -71,12 +71,20 @@ export function extensionIssues(
 ): ExtensionIssue[] {
   const checks: KeyCheck[] = [];
   for (const entry of catalog) {
+    // An entry with `diagnostics: rules` reports its stage keys through its rules (see `catalog-rules.ts`); its
+    // workflow, agent, and other keys keep the generic schema issues.
+    if (entry.diagnostics === 'rules' && level === 'stage') continue;
     for (const [key, schema] of claimedProperties(entry.fields[level])) {
-      if (Object.hasOwn(target.mapping, key)) checks.push({ key, schema, target });
+      if (isSet(target.mapping, key, level)) checks.push({ key, schema, target });
     }
   }
   const issues = checks.flatMap((check) => keyIssues(check));
   return dedupeByPath(issues);
+}
+
+/** True when the claimed key is present. A null stage key is unset, as in the rule view, so it is not checked. */
+function isSet(mapping: Record<string, unknown>, key: string, level: ExtensionLevel): boolean {
+  return Object.hasOwn(mapping, key) && !(level === 'stage' && mapping[key] === null);
 }
 
 function dedupeByPath(issues: ExtensionIssue[]): ExtensionIssue[] {

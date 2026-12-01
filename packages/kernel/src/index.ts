@@ -163,7 +163,7 @@ export {
   shouldPublishOutputs,
 } from './outputs.js';
 export { needsPluginTarget, pluginTargetIssues, resolvePluginTarget } from './plugin-targets.js';
-export { pluginEntryIssues, type PluginManifestData, type PluginProblem, type PluginRegistry, type PluginValidationInput,pluginValidationProblems, type PluginValidationScope, registryManifests } from './plugin-validation.js';
+export { enforcedExtensionIssues, pluginEntryIssues, type PluginManifestData, type PluginProblem, type PluginRegistry, type PluginValidationInput,pluginValidationProblems, type PluginValidationScope, registryManifests } from './plugin-validation.js';
 export type {
   EndpointState,
   ProcessInspector,

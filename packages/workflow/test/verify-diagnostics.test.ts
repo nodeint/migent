@@ -108,3 +108,25 @@ test.each(CASES)('%s keeps its draft message, path, and code', (_name, candidate
 test('a legacy produces of verify.md without verify loads', () => {
   expect(() => parseWorkflowMapping(draft([stage('a', { produces: { artifact: 'verify.md' } })]), 'b.yaml')).not.toThrow();
 });
+
+// A schema 2 workflow with an independent verify stage, an ordinary leaf, and a later stage routing to complete.
+const MIXED = [
+  stage('a', { verify: ['t'] }),
+  stage('b'),
+  stage('c', { decision: { values: ['ok'], routes: { ok: 'complete' } } }),
+];
+
+test('the strict parser names the first bypass in stage order, an ordinary leaf before a later router', () => {
+  expect(() => parseWorkflowMapping(draft(MIXED, 2), 'f.yaml')).toThrowError(
+    'stages.a.verify is not on every path to complete: b does not depend on a.',
+  );
+});
+
+test('the draft collector names the explicit router before the leaf', () => {
+  const result = collectWorkflowDraft(draft(MIXED, 2), 'f.yaml');
+  const bypass = result.problems.filter((item) => item.message.includes('is not on every path to complete'));
+  expect(bypass.map((item) => item.message)).toEqual([
+    'stages.a.verify is not on every path to complete: c does not depend on a.',
+    'stages.a.verify is not on every path to complete: b does not depend on a.',
+  ]);
+});

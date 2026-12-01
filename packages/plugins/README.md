@@ -34,6 +34,20 @@ First-party Migent plugins and their static registry. Internal; no stable public
 - `autotitle` is advisory and opt-in (`defaultEnabled` unset, plugin API 1.4, `uses.title`). It makes one agent call on
   `session.started` for a new session, never an activated prepared one, and proposes a `title`. The core owns
   eligibility and the write. Keep `src/autotitle/build.ts` and `clean.ts` pure.
+- A catalog entry may also declare (plugin API 1.5; each declaration is optional and static):
+  - `triggers`: the stage key whose non-null value triggers each lifecycle point; `unattended`: the key and
+    execution kind of a role-less stage;
+  - `events` (kind, schema, traits `folds`, `skipsStatusWrite`, `stderr`, `stream`), `reasons` (each with a class
+    `held_conversation` or `held_rerun`), `files` (reserved names, report file and pointer, labels), `progress_field`,
+    and `turn_kinds` (with closing lines);
+  - `enforced: true`: a non-null value of any claimed stage key while the plugin is disabled or unregistered is
+    refused by doctor, creation, and resume (`extension-plugin-disabled`, exit 2);
+  - `legacy`: an immutable description of freezes written before the plugin owned its keys.
+- Semantic rules of an entry are a pure `rules(view)` in `contracts`, next to its schemas. `view` is a detached
+  workflow view whose fields are tri-state (`valid`, `invalid`, `absent`); the strict parser supplies only `valid`.
+  The parser and the draft collector call it for every catalog entry, whatever the enablement, so every load path
+  runs it. `diagnostics: rules` replaces the generic `Missing or invalid` issues for the entry's keys with its
+  problems. Freeze read-back runs an entry's `rules` only when the recorded extension version equals the current one.
 - A plugin may declare a pure `validate(input)` (plugin API 1.1). `migent doctor`, session creation, and role creation
   call it for every enabled plugin and refuse the problems it returns.
 - A plugin may declare a pure `responseContract(input)` (plugin API 1.2) that returns `{ required, instructions }` or

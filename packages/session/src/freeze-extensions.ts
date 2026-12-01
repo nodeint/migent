@@ -1,5 +1,5 @@
 import type { ExtensionCatalog, ExtensionLevel, PluginExtension } from '@nodeint/migent-contracts';
-import { EXTENSION_LEVELS } from '@nodeint/migent-contracts';
+import { EXTENSION_LEVELS, PLUGIN_EXTENSIONS } from '@nodeint/migent-contracts';
 import type { StageTarget } from '@nodeint/migent-kernel';
 import type { ExtensionValues, WorkflowDocument } from '@nodeint/migent-workflow';
 import { isRecord } from '@nodeint/migent-workflow';
@@ -144,22 +144,44 @@ function acceptAny(keys: readonly string[]): FieldSchema {
   return schema as never;
 }
 
-function recordedFields(record: FrozenExtensionRecord): PluginExtension['fields'] {
+/**
+ * The schema of the recorded keys of one level. With a version-matched owner, each key keeps the owner's field
+ * validation, so the rules a freeze was validated with see the same field states; a key the owner no longer
+ * declares, and every key of an unmatched version, accepts any value.
+ */
+function recordedSchema(keys: readonly string[], owner: FieldSchema | undefined): FieldSchema {
+  if (owner === undefined) return acceptAny(keys);
+  const properties = Object.fromEntries(keys.map((key) => [key, owner.properties[key] ?? {}]));
+  const schema: Record<string, unknown> = { type: 'object', properties };
+  return schema as never;
+}
+
+function recordedFields(record: FrozenExtensionRecord, matched: PluginExtension | undefined): PluginExtension['fields'] {
   const fields: { -readonly [Level in ExtensionLevel]?: FieldSchema } = {};
   for (const level of EXTENSION_LEVELS) {
-    if (record.keys[level].length > 0) fields[level] = acceptAny(record.keys[level]);
+    if (record.keys[level].length > 0) fields[level] = recordedSchema(record.keys[level], matched?.fields[level]);
   }
   return fields;
 }
 
 /**
- * A catalog derived from the freeze's own `extensions` map: each recorded plugin claims its recorded keys with an
- * accept-any schema. Parsing the frozen body with it never consults the current catalog.
+ * A catalog derived from the freeze's own `extensions` map: each recorded plugin claims its recorded keys, with an
+ * accept-any schema unless the current catalog has the plugin at the recorded version.
  */
-export function recordedCatalog(records: FrozenExtensions['records']): ExtensionCatalog {
-  return Object.entries(records).map(([plugin, record]) => ({
-    plugin,
-    version: record.version,
-    fields: recordedFields(record),
-  }));
+export function recordedCatalog(
+  records: FrozenExtensions['records'],
+  current: ExtensionCatalog = PLUGIN_EXTENSIONS,
+): ExtensionCatalog {
+  return Object.entries(records).map(([plugin, record]) => recordedEntry(plugin, record, current));
+}
+
+/**
+ * The field validation and rules a freeze was validated with apply only when the current entry is at the recorded
+ * version. Key ownership always comes from the record; an unmatched version reads every value as accept-any.
+ */
+function recordedEntry(plugin: string, record: FrozenExtensionRecord, current: ExtensionCatalog): PluginExtension {
+  const owner = current.find((entry) => entry.plugin === plugin);
+  const matched = owner?.version === record.version ? owner : undefined;
+  const rules = matched?.rules === undefined ? {} : { rules: matched.rules, diagnostics: matched.diagnostics };
+  return { plugin, version: record.version, fields: recordedFields(record, matched), ...rules };
 }

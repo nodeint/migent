@@ -1,9 +1,25 @@
+import type { RuleView } from '@nodeint/migent-contracts';
+import { definiteConditionalReach, dependencyClosure as closureOf } from '@nodeint/migent-contracts';
+
 import { ConfigurationError } from './errors.js';
+import { strictGraphView } from './graph-view.js';
 import type { StageSpec, WorkflowOutput } from './model.js';
 import { isRoleStage } from './model.js';
 import { pyRepr } from './record.js';
 
+const SCHEMA_VERSION_2 = 2;
+const viewCache = new WeakMap<Record<string, StageSpec>, RuleView>();
 const reachCache = new WeakMap<Record<string, StageSpec>, Map<string, Set<string>>>();
+
+/** The detached graph view of a parsed stage set, built once per set. */
+function stageGraphView(stages: Record<string, StageSpec>): RuleView {
+  let view = viewCache.get(stages);
+  if (view === undefined) {
+    view = strictGraphView(stages, { schemaVersion: SCHEMA_VERSION_2, completionStage: null, complete: true });
+    viewCache.set(stages, view);
+  }
+  return view;
+}
 
 /**
  * Stages a skip of `stageId` can leave without a current completion: the stage itself, its dependents,
@@ -11,44 +27,17 @@ const reachCache = new WeakMap<Record<string, StageSpec>, Map<string, Set<string
  * member's dependency closure is not a forward target.
  */
 export function conditionalReach(stages: Record<string, StageSpec>, stageId: string): Set<string> {
-  const cache = reachCacheFor(stages);
-  const cached = cache.get(stageId);
-  if (cached !== undefined) return cached;
-  const reach = new Set<string>([stageId]);
-  const pending = [stageId];
-  for (let member = pending.pop(); member !== undefined; member = pending.pop()) {
-    for (const next of skipSuccessors(stages, member)) {
-      if (reach.has(next) || !Object.hasOwn(stages, next)) continue;
-      reach.add(next);
-      pending.push(next);
-    }
-  }
-  cache.set(stageId, reach);
-  return reach;
-}
-
-function reachCacheFor(stages: Record<string, StageSpec>): Map<string, Set<string>> {
   let cache = reachCache.get(stages);
   if (cache === undefined) {
     cache = new Map();
     reachCache.set(stages, cache);
   }
-  return cache;
-}
-
-/** The dependents of `member` and its forward route targets (routes back into its closure excluded). */
-function skipSuccessors(stages: Record<string, StageSpec>, member: string): string[] {
-  const found: string[] = [];
-  for (const other of Object.values(stages)) {
-    if (other.dependsOn.includes(member)) found.push(other.id);
+  let reach = cache.get(stageId);
+  if (reach === undefined) {
+    reach = definiteConditionalReach(stageGraphView(stages), stageId);
+    cache.set(stageId, reach);
   }
-  const closure = dependencyClosure(stages, member);
-  for (const value of Object.values(stages[member]?.routes ?? {})) {
-    for (const target of routeTargets(value)) {
-      if (target !== 'complete' && !closure.has(target)) found.push(target);
-    }
-  }
-  return found;
+  return reach;
 }
 
 /** Every stage in the reach of a run_when stage, mapped to the first run_when stage that reaches it. */
@@ -94,7 +83,7 @@ export function routeTargets(target: string | readonly string[] | undefined): re
 }
 
 /** Every stage id a route set names, without `complete`. Repeats are kept. */
-export function stageRouteTargets(
+function stageRouteTargets(
   routes: Readonly<Record<string, string | readonly string[] | undefined>>,
 ): string[] {
   return Object.values(routes).flatMap(routeTargets).filter((target) => target !== 'complete');
@@ -137,18 +126,6 @@ function validateStageLinks(stages: Record<string, StageSpec>, stage: StageSpec,
   }
 }
 
-export function isLeafStage(stages: Record<string, StageSpec>, stage: StageSpec): boolean {
-  if (Object.keys(stage.routes).length > 0) return false;
-  return !Object.values(stages).some((other) => other.dependsOn.includes(stage.id));
-}
-
 export function dependencyClosure(stages: Record<string, StageSpec>, stageId: string): Set<string> {
-  const seen = new Set<string>();
-  const pending = [...(stages[stageId]?.dependsOn ?? [])];
-  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
-    if (seen.has(next)) continue;
-    seen.add(next);
-    pending.push(...(stages[next]?.dependsOn ?? []));
-  }
-  return seen;
+  return closureOf(stageGraphView(stages), stageId);
 }

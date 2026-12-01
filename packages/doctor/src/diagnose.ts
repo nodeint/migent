@@ -1,7 +1,8 @@
 import path from 'node:path';
 
 import {
-  type ClientRegistry, ConfigurationError, type PluginRegistry, pluginValidationProblems, resolveEffectiveClient,
+  type ClientRegistry, ConfigurationError, enforcedExtensionIssues, type PluginRegistry, pluginValidationProblems,
+  registryManifests, resolveEffectiveClient,
   resolveStageSpec, whichSync,
 } from '@nodeint/migent-kernel';
 import { isRoleStage, loadWorkflowCatalog, type WorkflowDocument } from '@nodeint/migent-workflow';
@@ -11,6 +12,7 @@ import {
   type Check,
   type DiagnoseOptions,
   DiagnosticList,
+  type EnforcedCatalog,
   failed,
   identityKey,
   type ModelEffortCheck,
@@ -41,6 +43,7 @@ export function diagnose(workspace: string, options: DiagnoseOptions): [Check, C
     efforts,
     nativeOptionFacts: options.nativeOptionFacts,
     plugins: options.plugins,
+    extensions: options.extensions,
   });
   const clientCheck = checkClients(
     configResult.executableByClient,
@@ -53,6 +56,7 @@ export function diagnose(workspace: string, options: DiagnoseOptions): [Check, C
 /** What the workflow check knows from the config check and the environment. */
 interface WorkflowCheckContext {
   readonly plugins?: PluginRegistry | undefined;
+  readonly extensions?: EnforcedCatalog | undefined;
   readonly clients: ClientRegistry;
   readonly configDiagnostics: DiagnosticList;
   readonly config: Record<string, unknown> | null;
@@ -71,7 +75,8 @@ interface BindingSink {
 
 function checkWorkflows(workspace: string, context: WorkflowCheckContext): Check {
   const { configDiagnostics, config } = context;
-  const catalog = loadWorkflowCatalog(workspace);
+  const { extensions } = context;
+  const catalog = loadWorkflowCatalog(workspace, extensions === undefined ? {} : { extensions });
   const problems = [...catalog.problems];
   const failedWorkflows = new Set<string>();
   const stageWarnings: string[] = [];
@@ -102,18 +107,28 @@ function checkWorkflows(workspace: string, context: WorkflowCheckContext): Check
 function workflowPluginProblems(
   document: WorkflowDocument,
   config: Record<string, unknown>,
-  context: { readonly plugins?: PluginRegistry | undefined; readonly clients: ClientRegistry },
+  context: {
+    readonly plugins?: PluginRegistry | undefined;
+    readonly extensions?: EnforcedCatalog | undefined;
+    readonly clients: ClientRegistry;
+  },
 ): string[] {
   const { plugins: registry, clients } = context;
-  if (registry === undefined) return [];
+  const enforced = enforcedExtensionIssues({
+    plugins: config.plugins,
+    manifests: registryManifests(registry ?? { ids: () => [], get: () => undefined }),
+    enforce: { ...(context.extensions === undefined ? {} : { catalog: context.extensions }), workflow: document },
+  }).map((issue) => `${document.id}: ${issue.message}`);
+  if (registry === undefined) return enforced;
   const stages = Object.values(document.stages).map((stage) => ({
     id: stage.id,
     ...(stage.agent?.kind === 'inline' ? { agent: stage.agent.value } : {}),
     ...Object.assign({}, ...Object.values(stage.extensions ?? {})),
   }));
-  return pluginValidationProblems(registry, config, { workflow: { stages }, clients })
+  const validation = pluginValidationProblems(registry, config, { workflow: { stages }, clients })
     .filter((problem) => problem.path[0] === 'stages')
     .map((problem) => `${document.id}: ${problem.message}`);
+  return [...enforced, ...validation];
 }
 
 /** Parse-time unknown keys in the workflow. */

@@ -1,3 +1,4 @@
+export * from './catalog-graph.js';
 export * from './cli-client.js';
 export * from './cli-output.js';
 export * from './common.js';

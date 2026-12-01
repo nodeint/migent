@@ -15,7 +15,8 @@ exit codes, and environment variables.
   "no stable public API" status.
 - Leaf package: the only runtime dependency is `typebox`. Import no other Migent package.
 - Output objects stay open; consumers ignore unknown fields. Workflow input objects are closed; config is
-  closed only where the schema says so. Structure only; semantic rules stay in the kernel.
+  closed only where the schema says so. Structure only. The pure semantic rules of a catalog entry live in
+  `contracts` next to its schemas (`PluginExtension.rules`); every other semantic rule stays in the kernel.
 - `session metrics` and `session follow --json` records are passthrough ("any JSON object"); `KNOWN_SHAPES`
   is opt-in description, never a guarantee.
 - Session files and `events.jsonl` events are described by `SESSION_FILES` and `SESSION_EVENTS`, each with a
@@ -30,6 +31,8 @@ exit codes, and environment variables.
   not load `typebox`. The root export re-exports all of it.
 - Core-only: `CONFIG_SECTIONS`, `EVENT_KIND_TRAITS`, `EXIT_CATALOG`, and `SESSION_STATUS_CATALOG` are owned by
   the core; no runtime registration. See [docs/architecture.md](../../docs/architecture.md).
+- Plugin API 1.5 (`PLUGIN_API_VERSION`) adds the lifecycle declarations of a catalog entry and the directive types
+  (`LifecycleDirective`, `LifecycleInvocationInput`). Nothing in contracts runs them.
 - Plugin API 1.1 (`PLUGIN_API_VERSION`) adds an optional `Plugin.validate`, a pure function from the plugin's options,
   agents and stages to problems. A plugin written for 1.0 stays valid. `PluginValidationInput` and
   `PluginValidationProblem` describe it.
@@ -55,6 +58,9 @@ exit codes, and environment variables.
 | `EVENT_KIND_TRAITS`, `eventKindTraits`, `EventKindTraits` | `src/event-kinds.ts` | Read-only trait registry per event kind (`stream`, `folds`, `skipsStatusWrite`, `stderr`), covering every `SESSION_EVENT_SCHEMAS` kind. Kernel, adapters, session and engine read traits here instead of keeping their own lists |
 | `CONFIG_SECTIONS`, `ConfigSection`, `EntryClassifier`, `assertConfigSections` | `src/config-sections.ts` | Static, core-owned list of namespaced config sections (key, TypeBox schema, `deep`/`replace` merge, `frozen`/`live`/`per_entry` freeze). Empty today; keys must match `^[a-z][a-z0-9_]*$` and may not be a core or legacy key, and the module asserts this on load. There is no runtime registration API |
 | `PLUGIN_EXTENSIONS`, `PluginExtension`, `ExtensionCatalog`, `extensionCatalogIssues`, `extensionKeys`, `extensionOwner`, `withExtensionProperties` | `src/extension-catalog.ts`, `src/extensions.ts` | Static, core-owned catalog of the flat keys a plugin claims on workflows, stages, agents, and roles (one object schema per level, plus an integer `version`). Also holds a `response` level (one key, equal to the plugin id, whose schema is the handoff payload schema). Holds the `prompt_cache_ttl` entry (agent `policy`, stage `on_expired`). `*_CORE_PROPERTIES` (`WORKFLOW_`, `STAGE_`, `ROLE_`, `AGENT_`) hold the core properties; the exported workflow, stage, role, and agent shapes are the core properties plus the catalog keys. The module asserts the catalog on load. No runtime registration API |
+| `PluginExtension` declarations, `RuleView`, `RuleProblem`, `LIFECYCLE_POINTS`, `REASON_CLASSES` | `src/extension-catalog.ts` | The optional declarations of an entry: `triggers`, `unattended`, `events`, `reasons`, `files`, `progress_field`, `turn_kinds`, `rules`, `diagnostics`, `enforced`, `legacy` |
+| `dependencyClosure`, `completionPoints`, `definiteConditionalReach` | `src/catalog-graph.ts` | Pure graph helpers over a `RuleView`, shared by catalog `rules` |
+| `eventRegistry`, `EventRegistryEntry` | `src/event-kinds.ts` | The core event kinds then the kinds a catalog declares, each with its schema and traits from one list. `SESSION_EVENTS` and `EVENT_KIND_TRAITS` derive from it; `extensionCatalogIssues` rejects a declared kind that repeats or takes a core name |
 | `./data` | `src/data/` | Typebox-free subpath: `EXIT_CATALOG`, `ExecutionStatus`, `StageOutcomeStatus`, version constants |
 | `ENV_CATALOG` | `src/env.ts` | `MIGENT_DEBUG`, `MIGENT_NO_INPUT`, `MIGENT_HOME`, `DISABLE_TELEMETRY` |
 | `KNOWN_SHAPES` | `src/known-shapes.ts` | Opt-in shapes for passthrough files |

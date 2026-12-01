@@ -1,5 +1,5 @@
-import { type ClientInfo, type ClientRegistry, ConfigurationError, loadRoleResponsibilities, loadWorkspaceConfig, pluginEntryIssues, pluginTargetIssues, registryManifests, resolveEffectiveClient, resolveStageSpec, type StageTarget,whichSync } from '@nodeint/migent-kernel';
-import { collectFrozenDrift, type SessionSelection, type SessionSource, type WorkflowFreeze } from '@nodeint/migent-session';
+import { type ClientInfo, type ClientRegistry, ConfigurationError, enforcedExtensionIssues, loadRoleResponsibilities, loadWorkspaceConfig, pluginEntryIssues, pluginTargetIssues, registryManifests, resolveEffectiveClient, resolveStageSpec, type StageTarget,whichSync } from '@nodeint/migent-kernel';
+import { collectFrozenDrift, effectivePluginEntries, type SessionSelection, type SessionSource, type WorkflowFreeze } from '@nodeint/migent-session';
 import { isRoleStage, type RoleStageSpec, type WorkflowDocument } from '@nodeint/migent-workflow';
 
 import { optionalArtifactMappings } from './artifact-notes.js';
@@ -75,14 +75,59 @@ function pluginProblems(workspace: string, selection: SessionSelection, options:
   } catch {
     return [];
   }
-  if (!Object.hasOwn(config, 'plugins')) return [];
   const registry = options.plugins ?? { ids: () => [], get: () => undefined };
-  const entries = applicableEntries(config.plugins, selection);
   const manifests = registryManifests(registry);
+  // An enforced extension is checked with or without a `plugins` section, against the workflow the session runs:
+  // the frozen one for a frozen session, else the draft or project one.
+  const effective = effectivePluginsOrNull(selection, config, registry);
+  // A live `plugins` section the freeze cannot merge is reported below as the plugin entry issue it always was.
+  const enforced = effective === null ? [] : enforcedExtensionIssues({
+    plugins: effective.plugins,
+    manifests,
+    enforce: {
+      ...(options.extensions === undefined ? {} : { catalog: options.extensions }),
+      workflow: selection.freeze?.workflow ?? selection.document,
+    },
+  });
+  if (enforced.length > 0) return enforced.map((issue) => issue.message);
+  if (!Object.hasOwn(config, 'plugins')) return [];
+  const entries = applicableEntries(config.plugins, selection);
   const issues = pluginEntryIssues({ plugins: entries, manifests });
   if (issues.length > 0) return issues.map((issue) => issue.message);
   const targets = pluginTargetIssues(config, { plugins: entries, registry, clients: options.clients });
   return targets.map((issue) => issue.message);
+}
+
+/** The effective plugins, or null when a malformed live section stops the merge. Other errors propagate. */
+function effectivePluginsOrNull(
+  selection: SessionSelection,
+  config: Record<string, unknown>,
+  registry: NonNullable<DiagnoseSessionOptions['plugins']>,
+): { plugins: unknown } | null {
+  try {
+    return { plugins: effectivePlugins(selection, config, registry) };
+  } catch (error) {
+    if (error instanceof ConfigurationError) return null;
+    throw error;
+  }
+}
+
+/**
+ * The `plugins` section the session runs with, as resume reads it: for a frozen session the frozen entries, then the
+ * live entries the freeze left live; for a live source the config's own section. Undefined when none names a plugin.
+ */
+function effectivePlugins(
+  selection: SessionSelection,
+  config: Record<string, unknown>,
+  registry: NonNullable<DiagnoseSessionOptions['plugins']>,
+): unknown {
+  const { freeze } = selection;
+  if (freeze === null) return config.plugins;
+  const section = freeze.config.plugins;
+  const kept = new Set(section?.kind === 'per_entry' ? section.liveEntries : []);
+  const classify = (id: string): 'frozen' | 'live' =>
+    kept.has(id) || registry.get(id)?.manifest.advisory === true ? 'live' : 'frozen';
+  return effectivePluginEntries(freeze, config, classify);
 }
 
 /** The `plugins` value to validate: all of it for a live session, the kept live entries for a frozen one. */

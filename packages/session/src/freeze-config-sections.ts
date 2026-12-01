@@ -189,3 +189,33 @@ function resolvePerEntry(
   }
   return { kind: 'per_entry', entries: { ...entries }, live, addedAfterFreeze };
 }
+
+/** A live entry that switches its plugin off: a mapping with `enabled: false`. */
+function switchesOff(value: unknown): boolean {
+  return isRecord(value) && value.enabled === false;
+}
+
+/**
+ * The `plugins` entries a frozen session runs with, as resume reads them: the frozen entries (which keep their
+ * precedence), then the live entries the freeze left live, then the live entries the freeze never knew that switch
+ * a plugin off. The last group matters because a default plugin the freeze did not record still runs implicitly
+ * unless live config disables it. An added entry that does not switch a plugin off changes nothing: the host does
+ * not run it. `classify` is the host's per-entry classifier. Undefined when none names a plugin, which leaves only
+ * the registered defaults on.
+ */
+export function effectivePluginEntries(
+  freeze: { readonly config: Readonly<Record<string, FrozenSection>> },
+  liveConfig: Record<string, unknown>,
+  classify: EntryClassifier,
+): Record<string, unknown> | undefined {
+  const effective = effectiveConfigSection(freeze, liveConfig, { key: 'plugins', classifiers: { plugins: classify } });
+  if (effective?.kind !== 'per_entry') return undefined;
+  const livePlugins = isRecord(liveConfig.plugins) ? liveConfig.plugins : {};
+  const disabled = effective.addedAfterFreeze.filter((id) => switchesOff(livePlugins[id]));
+  const merged = {
+    ...Object.fromEntries(disabled.map((id) => [id, livePlugins[id]])),
+    ...effective.entries,
+    ...Object.fromEntries(effective.live.map((item) => [item.id, item.value])),
+  };
+  return Object.keys(merged).length === 0 ? undefined : merged;
+}

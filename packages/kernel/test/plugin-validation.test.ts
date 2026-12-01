@@ -1,4 +1,4 @@
-import { type PluginManifest, type TSchema } from '@nodeint/migent-contracts';
+import { type ExtensionCatalog, type PluginManifest, type TObject, type TSchema } from '@nodeint/migent-contracts';
 import { describe, expect, test } from 'vitest';
 
 import { pluginEntryIssues } from '../src/index.ts';
@@ -95,5 +95,43 @@ describe('pluginEntryIssues', () => {
     expect(shared?.path).toEqual(['plugins', 'demo', 'on_error']);
     const [missing] = pluginEntryIssues({ plugins: { 'my.ghost': {} }, manifests: manifests() });
     expect(missing?.path).toEqual(['plugins', 'my.ghost']);
+  });
+});
+
+describe('pluginEntryIssues enforced extensions', () => {
+  const guardStage = { type: 'object', properties: { guarded: {} } } as unknown as TObject;
+  const entry: ExtensionCatalog[number] = { plugin: 'guard', version: 1, fields: { stage: guardStage }, enforced: true };
+  const guardManifest = (over: Partial<PluginManifest> = {}) => manifest({ id: 'guard', ...over });
+  const registeredGuard = manifests(guardManifest({ defaultEnabled: true }));
+  const refuse = (plugins: unknown, workflow: unknown, registered = registeredGuard) =>
+    pluginEntryIssues({ plugins, manifests: registered, enforce: { catalog: [entry], workflow } })
+      .map((issue) => issue.code);
+  const authored = (value: unknown) => ({ stages: [{ id: 'a', guarded: value }] });
+
+  test('a disabled plugin with a set key is refused', () => {
+    expect(refuse({ guard: { enabled: false } }, authored('x'))).toEqual(['extension-plugin-disabled']);
+  });
+
+  test('an unregistered plugin with a set key is refused', () => {
+    expect(refuse({}, authored('x'), manifests())).toEqual(['extension-plugin-disabled']);
+  });
+
+  test('a null or absent key is accepted while the plugin is disabled', () => {
+    expect(refuse({ guard: { enabled: false } }, authored(null))).toEqual([]);
+    expect(refuse({ guard: { enabled: false } }, { stages: [{ id: 'a' }] })).toEqual([]);
+  });
+
+  test('an enabled plugin, or a default-enabled one without an entry, accepts the key', () => {
+    expect(refuse({ guard: {} }, authored('x'))).toEqual([]);
+    expect(refuse(undefined, authored('x'))).toEqual([]);
+  });
+
+  test('a parsed document keeps its claimed keys under extensions', () => {
+    const document = { stages: { a: { id: 'a', extensions: { guard: { guarded: 'x' } } } } };
+    expect(refuse({ guard: { enabled: false } }, document)).toEqual(['extension-plugin-disabled']);
+  });
+
+  test('nothing is enforced without the enforce input', () => {
+    expect(codes({ guard: { enabled: false } }, manifests(guardManifest()))).toEqual([]);
   });
 });

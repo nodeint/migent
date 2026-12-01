@@ -2,6 +2,7 @@ import Type from 'typebox';
 import { expect, test } from 'vitest';
 
 import {
+  eventRegistry,
   type ExtensionCatalog,
   extensionCatalogIssues,
   extensionKeys,
@@ -98,4 +99,52 @@ test.each(['status', 'decision', 'summary', 'blocker', 'questions', 'schema_vers
 
 test('a plugin whose id is the reserved key response_extensions is reported', () => {
   expect(extensionCatalogIssues(withResponseKey('response_extensions', 'response_extensions')).join('\n')).toMatch(/legacy response key|reserved/);
+});
+
+test('a key in two legacy blocks is reported', () => {
+  const entry = (plugin: string, key: string): ExtensionCatalog[number] => ({
+    plugin, version: 1, fields: { stage: Type.Object({ [key]: Type.String() }) }, legacy: { keys: ['old_key'], unattended: null },
+  });
+  expect(extensionCatalogIssues([entry('one', 'a'), entry('two', 'b')]).join('\n')).toMatch(/legacy key "old_key" appears in the legacy blocks of "one" and "two"/);
+});
+
+test('version 0 is reported, and a trigger that is not a stage key is reported', () => {
+  const bad: ExtensionCatalog = [{
+    plugin: 'zero', version: 0, fields: { stage: Type.Object({ a: Type.String() }) }, triggers: { 'outcome.proposed': 'missing' },
+  }];
+  const text = extensionCatalogIssues(bad).join('\n');
+  expect(text).toMatch(/version must be a positive integer/);
+  expect(text).toMatch(/outcome.proposed trigger "missing" is not one of its stage keys/);
+});
+
+test('diagnostics: rules without rules, and a report file outside the declared names, are reported', () => {
+  const bad: ExtensionCatalog = [{
+    plugin: 'bad', version: 1, fields: { stage: Type.Object({ a: Type.String() }) }, diagnostics: 'rules',
+    files: { names: ['x.md'], report: { file: 'y.md', pointer: 'p.q' } },
+  }];
+  const text = extensionCatalogIssues(bad).join('\n');
+  expect(text).toMatch(/diagnostics: rules without rules/);
+  expect(text).toMatch(/report file "y.md"/);
+});
+
+test('declared event kinds join the trait registry and the event schemas', () => {
+  const declared: ExtensionCatalog = [{
+    plugin: 'demo', version: 1, fields: {},
+    events: [{ kind: 'demo.failed', schema: Type.Object({ event: Type.Literal('demo.failed') }), traits: { folds: true, stderr: true } }],
+  }];
+  const entry = eventRegistry(declared).find((item) => item.event === 'demo.failed');
+  expect(entry?.traits).toEqual({ stream: false, folds: true, skipsStatusWrite: false, stderr: true });
+  expect(entry?.schema).toBe(declared[0]?.events?.[0]?.schema);
+  expect(eventRegistry([]).some((item) => item.event === 'demo.failed')).toBe(false);
+});
+
+test('a declared event kind may not repeat across entries or take a core event name', () => {
+  const event = (kind: string) => ({ kind, schema: Type.Object({}) });
+  const entry = (plugin: string, kind: string): ExtensionCatalog[number] => ({
+    plugin, version: 1, fields: {}, events: [event(kind)],
+  });
+  expect(extensionCatalogIssues([entry('one', 'demo.x'), entry('two', 'demo.x')]).join(' '))
+    .toMatch(/Event kind "demo.x" of plugin "two" is already declared by plugin "one"/);
+  expect(extensionCatalogIssues([entry('one', 'verify.started')]).join(' ')).toMatch(/already declared by the core/);
+  expect(extensionCatalogIssues([entry('one', 'demo.x')])).toEqual([]);
 });

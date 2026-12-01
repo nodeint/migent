@@ -5,9 +5,9 @@ import path from 'node:path';
 import type { ExtensionCatalog, PluginManifest, PluginRegistry } from '@nodeint/migent-contracts';
 import { PLUGIN_EXTENSIONS } from '@nodeint/migent-contracts';
 import type { ClientRegistry } from '@nodeint/migent-kernel';
-import { ConfigurationError, loadWorkspaceConfig, pluginEntryIssues, registryManifests, resolvePluginTarget } from '@nodeint/migent-kernel';
+import { ConfigurationError, enforcedExtensionIssues, loadWorkspaceConfig, pluginEntryIssues, registryManifests, resolvePluginTarget } from '@nodeint/migent-kernel';
 import type { FrozenExtensions, InspectedPlugin, PluginsInspection, ReadRoleFreeze, WorkflowFreeze } from '@nodeint/migent-session';
-import { effectiveConfigSection, readParsedEvents, readRoleFreeze, readWorkflowFreeze, WORKFLOW_FREEZE_FILE } from '@nodeint/migent-session';
+import { effectiveConfigSection, effectivePluginEntries, readParsedEvents, readRoleFreeze, readWorkflowFreeze, WORKFLOW_FREEZE_FILE } from '@nodeint/migent-session';
 import { isRecord } from '@nodeint/migent-workflow';
 
 import { declaresAgent, defaultEnabledIds, isEnabledEntry, pluginClassifier } from './freeze.js';
@@ -107,6 +107,46 @@ function assertFreezeMatches(sessionDirectory: string, frozen: FrozenRecord | nu
   return frozen;
 }
 
+/**
+ * The `plugins` section the session runs with: the frozen entries, then the live entries the freeze left live.
+ * Undefined when neither names a plugin, which leaves only the registered defaults on.
+ */
+function effectivePluginsSection(
+  freeze: ReadRoleFreeze | WorkflowFreeze,
+  config: Record<string, unknown>,
+  registry: PluginRegistry,
+): Record<string, unknown> | undefined {
+  const section = freeze.config.plugins;
+  const kept = section?.kind === 'per_entry' ? section.liveEntries : [];
+  return effectivePluginEntries(freeze, config, pluginClassifier(registry, kept));
+}
+
+/**
+ * Resume gate, first step: an enforced plugin that is off must not have its keys set in the frozen workflow.
+ * It runs before the owner step and before the empty-selection return, so a set key is refused with
+ * `extension-plugin-disabled` whether the plugin is disabled, unregistered, or missing from an absent section.
+ */
+function assertEnforcedExtensions(
+  freeze: ReadRoleFreeze | WorkflowFreeze,
+  config: Record<string, unknown>,
+  context: GateContext,
+): void {
+  if (!context.enforceExtensions || !('workflow' in freeze)) return;
+  const [issue] = enforcedExtensionIssues({
+    plugins: effectivePluginsSection(freeze, config, context.registry),
+    manifests: registryManifests(context.registry),
+    enforce: { catalog: context.catalog, workflow: freeze.workflow },
+  });
+  if (issue !== undefined) throw issue;
+}
+
+/** The recorded stage keys of `id` that the frozen workflow actually sets, as non-null values. */
+function setStageKeys(freeze: ReadRoleFreeze | WorkflowFreeze, id: string): string[] {
+  if (!('workflow' in freeze)) return [];
+  return Object.values(freeze.workflow.stages).flatMap((stage) => Object.entries(stage.extensions?.[id] ?? {}))
+    .filter(([, value]) => value !== null && value !== undefined).map(([key]) => key);
+}
+
 interface GateContext {
   readonly registry: PluginRegistry;
   readonly catalog: ExtensionCatalog;
@@ -138,10 +178,15 @@ function resumeGate(
  * Resume gate step 1. Every plugin that owns a frozen extension key, enabled, disabled, or advisory, must still
  * be registered and declare the extension version the session was frozen with.
  */
-function assertExtensionOwners(context: GateContext): void {
+function assertExtensionOwners(context: GateContext, freeze: ReadRoleFreeze | WorkflowFreeze): void {
   const { registry, catalog, sessionId, recorded, enforceExtensions } = context;
   if (!enforceExtensions) return;
   for (const [id, record] of Object.entries(recorded.records)) {
+    // A null stage value means unset, so a plugin whose only recorded stage keys are null owns nothing.
+    const stageKeys = record.keys.stage;
+    const nullOnly = stageKeys.length > 0 && setStageKeys(freeze, id).length === 0
+      && Object.entries(record.keys).every(([level, keys]) => level === 'stage' || keys.length === 0);
+    if (nullOnly) continue;
     if (!Object.values(record.keys).some((keys) => keys.length > 0)) continue;
     if (registry.get(id) === undefined) {
       throw new ConfigurationError(
@@ -278,9 +323,13 @@ function readLiveConfig(workspace: string, required: boolean): Record<string, un
 }
 
 /** The freeze a session's plugins come from: its role freeze, else its workflow freeze; `role` says which. */
-function readFreeze(sessionDirectory: string): { freeze: ReadRoleFreeze | WorkflowFreeze | null; role: boolean } {
+function readFreeze(
+  sessionDirectory: string,
+  extensions?: ExtensionCatalog,
+): { freeze: ReadRoleFreeze | WorkflowFreeze | null; role: boolean } {
   const role = readRoleFreeze(sessionDirectory);
-  return role === null ? { freeze: readWorkflowFreeze(sessionDirectory), role: false } : { freeze: role, role: true };
+  if (role !== null) return { freeze: role, role: true };
+  return { freeze: readWorkflowFreeze(sessionDirectory, extensions === undefined ? {} : { extensions }), role: false };
 }
 
 /**
@@ -311,13 +360,14 @@ export function selectPlugins(
     enforceExtensions?: boolean;
   },
 ): PluginSelection {
-  const { freeze, role } = readFreeze(sessionDirectory);
+  const { freeze, role } = readFreeze(sessionDirectory, context.extensions);
   if (freeze === null) return legacySelection(workspace, sessionDirectory, context.registry);
   const gate = resumeGate(freeze, sessionDirectory, context);
-  assertExtensionOwners(gate);
   const record = freeze.config.plugins;
   const frozenSection = record?.kind === 'per_entry' ? record : null;
   const config = readLiveConfig(workspace, frozenSection !== null);
+  assertEnforcedExtensions(freeze, config, gate);
+  assertExtensionOwners(gate, freeze);
   const defaults = defaultEnabledIds(context.registry);
   if (frozenSection === null && !Object.hasOwn(config, 'plugins') && defaults.length === 0) return NO_PLUGINS;
   const frozen = frozenSection === null

@@ -51,9 +51,13 @@ function requireEligibleStage(
 function bindExecuteRun(
   workspace: string,
   sessionId: string,
-  requested: { workflowId: string | null | undefined; priorSessionId: string | null | undefined },
+  requested: {
+    workflowId: string | null | undefined;
+    priorSessionId: string | null | undefined;
+    extensions?: ExtensionCatalog | undefined;
+  },
 ): { workflowId: string; status: Record<string, unknown> } {
-  const { workflowId, priorSessionId } = requested;
+  const { workflowId, priorSessionId, extensions } = requested;
   const status = new SessionStore(workspace).readSessionStatus(sessionId);
   const storedWorkflow = status.workflow_id;
   if (Object.keys(status).length === 0 || typeof storedWorkflow !== 'string' || storedWorkflow === '') {
@@ -63,7 +67,7 @@ function bindExecuteRun(
     throw new ConfigurationError(`Session ${sessionId} is not a named workflow session.`);
   }
   if (workflowId && workflowId !== storedWorkflow) {
-    const resolved = loadNamedWorkflow(workspace, workflowId).id;
+    const resolved = loadNamedWorkflow(workspace, workflowId, extensions === undefined ? {} : { extensions }).id;
     if (resolved !== storedWorkflow) {
       throw new ConfigurationError(`Workflow ${resolved} does not match session ${storedWorkflow}.`);
     }
@@ -81,13 +85,14 @@ function refreshSessionWorkflow(
 ): void {
   const { startPrepared, registry, pluginRegistry, extensions } = options;
   const sessionDirectory = path.join(workspace, '.migent', 'sessions', sessionId);
-  const freeze = readWorkflowFreeze(sessionDirectory);
+  const freeze = readWorkflowFreeze(sessionDirectory, extensions === undefined ? {} : { extensions });
   const status = new SessionStore(workspace).readSessionStatus(sessionId);
   const sessionStatus = typeof status.status === 'string' ? status.status : '';
   assertRefreshable(sessionId, sessionStatus, { startPrepared, frozen: freeze !== null });
   const workflowPath = typeof status.workflow_path === 'string' ? status.workflow_path : null;
   const workflowId = typeof status.workflow_id === 'string' ? status.workflow_id : null;
-  const live = requireLiveWorkflow(workspace, workflowPath, workflowId);
+  const load = extensions === undefined ? {} : { extensions };
+  const live = requireLiveWorkflow(workspace, { workflowPath, workflowId }, load);
   refreezeWorkflow(workspace, sessionDirectory, { workflow: live, registry, pluginRegistry, extensions });
 }
 
@@ -355,7 +360,7 @@ function openExistingSession(
   const bound = bindExecuteRun(
     workspace,
     sessionId,
-    { workflowId: request.workflowId, priorSessionId: request.priorSessionId },
+    { workflowId: request.workflowId, priorSessionId: request.priorSessionId, extensions: request.extensions },
   );
   if (!request.refreshWorkflow) {
     const workflowPath = typeof bound.status.workflow_path === 'string' ? bound.status.workflow_path : null;
@@ -390,6 +395,7 @@ async function startOrRejectPrepared(
     activatePreparedSession(workspace, sessionId, {
       resolveClient: registry,
       plugins: pluginFreezeInput(pluginRegistry, registry),
+      ...(request.extensions === undefined ? {} : { extensions: request.extensions }),
     });
     return { rejected: null, sessionStatus: 'active' };
   }
@@ -447,7 +453,8 @@ async function createExecuteSession(
     throw new ConfigurationError('--refresh-workflow requires an existing session.');
   }
   if (!request.workflowId) throw new ConfigurationError('Creating a session requires a workflow.');
-  const workflow = loadNamedWorkflow(workspace, request.workflowId);
+  const { extensions } = request;
+  const workflow = loadNamedWorkflow(workspace, request.workflowId, extensions === undefined ? {} : { extensions });
   resolvePriorSessionId(workspace, workflow, request.priorSessionId);
   if (stageId !== null) requireEligibleStage(workflow, [], { sessionStatus: 'active', stageId });
   if (request.preflight) {
@@ -485,9 +492,10 @@ function prepareSessionWorkflow(
 ): WorkflowDocument {
   const { store, sessionId, stageId, opened, workflowId } = session;
   let workflow = opened;
-  const frozenDocument = loadFrozenWorkflow(path.join(workspace, '.migent', 'sessions', sessionId));
+  const load = request.extensions === undefined ? {} : { extensions: request.extensions };
+  const frozenDocument = loadFrozenWorkflow(path.join(workspace, '.migent', 'sessions', sessionId), load);
   if (frozenDocument) workflow = frozenDocument;
-  else if (workflow === null) workflow = loadNamedWorkflow(workspace, workflowId);
+  else if (workflow === null) workflow = loadNamedWorkflow(workspace, workflowId, load);
   if (request.resetRevisions) resetRevisionsIfStartable(workspace, store, { sessionId, workflow });
   if (request.continueFailed) store.markFailedResumes(sessionId, stageId);
   return workflow;

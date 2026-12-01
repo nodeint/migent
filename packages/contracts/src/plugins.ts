@@ -18,7 +18,7 @@ export const PLUGIN_ARTIFACT_MODES = ['create_only', 'replace'] as const;
 /** The `hook` recorded for a failed activation. */
 export const PLUGIN_ACTIVATE_HOOK = 'activate';
 /** The plugin API version this core supports. A manifest needs the same major and a minor not above this one. */
-export const PLUGIN_API_VERSION = { major: 1, minor: 4 } as const;
+export const PLUGIN_API_VERSION = { major: 1, minor: 5 } as const;
 export const PLUGIN_ON_ERROR = ['ignore', 'stop', 'fail'] as const;
 export const PLUGIN_FAILURE_REASONS = ['error', 'timeout', 'invalid_intent', 'unavailable', 'version_changed', 'cancelled', 'stale'] as const;
 
@@ -411,6 +411,44 @@ export interface Plugin {
     migent: PluginActivationContext,
   ) => void | Promise<void>;
 }
+
+// ---- lifecycle directives (plugin API 1.5) --------------------------------------------------------
+
+/** Detached data a lifecycle handler receives. */
+export interface LifecycleInvocationInput {
+  readonly stage: string;
+  readonly form: 'role' | 'unattended';
+  readonly turn: number;
+  /** The plugin's own frozen stage keys. */
+  readonly keys: Readonly<Record<string, unknown>>;
+  /** Opaque state from the previous invocation in the same execution; null when none. */
+  readonly state: unknown;
+  readonly stageArtifactPath: string | null;
+  readonly taskPath: string;
+  readonly sessionDir: string;
+}
+
+/** Fields every directive may carry. */
+export interface LifecycleDirectiveExtras {
+  readonly state?: unknown;
+  readonly progress?: unknown;
+  readonly events?: readonly { readonly kind: string; readonly payload: Readonly<Record<string, unknown>> }[];
+  readonly turn_files?: readonly { readonly name: string; readonly content: string }[];
+  readonly publish?: readonly string[];
+  readonly carry?: readonly { readonly label: string; readonly path: string }[];
+}
+
+/** What a lifecycle handler proposes. The core decides and records. */
+export type LifecycleDirective = LifecycleDirectiveExtras & (
+  | { readonly directive: 'proceed' }
+  | { readonly directive: 'continue'; readonly prompt: string; readonly turn_kind: string }
+  | {
+    readonly directive: 'fail';
+    readonly reason: string | null;
+    readonly message: string;
+    readonly resume_prompt?: string;
+  }
+);
 
 /** Static registry of plugins, keyed by manifest id. Built by the package that owns the plugins and injected. */
 export interface PluginRegistry {

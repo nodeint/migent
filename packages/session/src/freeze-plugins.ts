@@ -1,4 +1,4 @@
-import type { EntryClassifier, SessionEventRecord } from '@nodeint/migent-contracts';
+import type { EntryClassifier, ExtensionCatalog, SessionEventRecord } from '@nodeint/migent-contracts';
 import { utcNow } from '@nodeint/migent-kernel';
 
 import { sessionEventLog } from './event-log.js';
@@ -21,6 +21,16 @@ export interface PluginFreezeInput {
    * Validates the merged config's plugin entries, and the workflow's inline agents and stage keys when given,
    * and returns the snapshot. Throws a `ConfigurationError`.
    */
+  /**
+   * Refuses a workflow that sets the keys of an `enforced` catalog entry while its plugin is disabled or not
+   * registered. Runs on every workflow freeze, with or without a `plugins` section, and receives the catalog the
+   * freeze validates against. Throws a `ConfigurationError`.
+   */
+  readonly enforce?: (
+    config: Record<string, unknown>,
+    workflow: Record<string, unknown>,
+    catalog: ExtensionCatalog,
+  ) => void;
   readonly snapshot: (config: Record<string, unknown>, workflow?: Record<string, unknown>) => PluginsFrozenEntries;
   /**
    * Evaluates `responseContract` (plugin API 1.2) of every enabled plugin with a response entry, for each stage

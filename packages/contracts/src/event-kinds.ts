@@ -1,3 +1,6 @@
+import type { TSchema } from 'typebox';
+
+import { type ExtensionCatalog, PLUGIN_EXTENSIONS } from './extension-catalog.js';
 import { SESSION_EVENT_SCHEMAS } from './session-events.js';
 
 /** How core treats one event kind. Read-only; derived from the event catalog. */
@@ -52,9 +55,35 @@ function traitsFor(kind: string): EventKindTraits {
 
 const NO_TRAITS: EventKindTraits = traitsFor('');
 
-/** Traits of every kind in `SESSION_EVENT_SCHEMAS`. The set of kinds is closed. */
+/** One event kind of the registry: its schema and the traits core code reads for it. */
+export interface EventRegistryEntry {
+  readonly event: string;
+  readonly schema: TSchema;
+  readonly traits: EventKindTraits;
+}
+
+/**
+ * The event registry of a catalog: the core kinds, then each declared kind, from one list so a kind's schema and
+ * traits cannot disagree. `extensionCatalogIssues` rejects a declared kind that repeats or takes a core name.
+ */
+export function eventRegistry(catalog: ExtensionCatalog): readonly EventRegistryEntry[] {
+  const core = SESSION_EVENT_SCHEMAS.map((entry) => ({ ...entry, traits: traitsFor(entry.event) }));
+  const declared = catalog.flatMap((entry) => entry.events ?? []).map((event) => ({
+    event: event.kind,
+    schema: event.schema,
+    traits: Object.freeze({
+      stream: event.traits?.stream ?? false,
+      folds: event.traits?.folds ?? false,
+      skipsStatusWrite: event.traits?.skipsStatusWrite ?? false,
+      stderr: event.traits?.stderr ?? false,
+    }),
+  }));
+  return [...core, ...declared];
+}
+
+/** Traits of every kind in the event schema registry: the core catalog united with the declared kinds. */
 export const EVENT_KIND_TRAITS: ReadonlyMap<string, EventKindTraits> = new Map(
-  SESSION_EVENT_SCHEMAS.map((entry) => [entry.event, traitsFor(entry.event)]),
+  eventRegistry(PLUGIN_EXTENSIONS).map((entry) => [entry.event, entry.traits]),
 );
 
 /** Traits of `kind`. An unregistered kind follows the stream-name rule and has no other trait. */

@@ -1,6 +1,6 @@
 import { type PluginManifest, type PluginRegistry } from '@nodeint/migent-contracts';
 import type { ClientRegistry } from '@nodeint/migent-kernel';
-import { ConfigurationError, pluginEntryIssues, pluginValidationProblems, registryManifests, resolvePluginTarget } from '@nodeint/migent-kernel';
+import { ConfigurationError, enforcedExtensionIssues, pluginEntryIssues, pluginValidationProblems, registryManifests, resolvePluginTarget } from '@nodeint/migent-kernel';
 import type { PluginFreezeInput, PluginsFrozenEntries } from '@nodeint/migent-session';
 
 import { evaluateResponseContracts } from './response-contracts.js';
@@ -62,6 +62,14 @@ function assertPluginsValid(
 export function pluginFreezeInput(registry: PluginRegistry, clients: ClientRegistry): PluginFreezeInput {
   return {
     classify: pluginClassifier(registry),
+    enforce: (config, workflow, catalog) => {
+      const [issue] = enforcedExtensionIssues({
+        plugins: config.plugins,
+        manifests: registryManifests(registry),
+        enforce: { catalog, workflow },
+      });
+      if (issue !== undefined) throw issue;
+    },
     withDefaults: (config) => withDefaultEntries(config, registry),
     responseContracts: (config, workflow) => evaluateResponseContracts(registry, config, workflow),
     snapshot: (config, workflow) => {

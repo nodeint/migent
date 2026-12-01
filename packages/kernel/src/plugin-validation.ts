@@ -1,6 +1,7 @@
 import {
-  type ExtensionLevel, isValid, isWellFormedSchema, LlmPluginConfig, type Plugin, PluginManifest, type PluginRegistry,
-  PluginSharedConfig, type PluginValidationInput as PluginValidateInput, type TSchema,
+  type ExtensionCatalog, type ExtensionLevel, isValid, isWellFormedSchema, LlmPluginConfig, type Plugin,
+  PLUGIN_EXTENSIONS, PluginManifest, type PluginRegistry, PluginSharedConfig,
+  type PluginValidationInput as PluginValidateInput, type TSchema,
 } from '@nodeint/migent-contracts';
 
 import type { ClientRegistry } from './cli-client.js';
@@ -15,6 +16,11 @@ export interface PluginValidationInput {
   readonly plugins: unknown;
   /** Manifest data of every registered plugin, keyed by id. Unvalidated. */
   readonly manifests: ReadonlyMap<string, unknown>;
+  /**
+   * The workflow whose stage keys an `enforced` catalog entry guards, as a mapping (authored or frozen) or a parsed
+   * document, with the catalog that names the entries (default `PLUGIN_EXTENSIONS`). Omitted: nothing is enforced.
+   */
+  readonly enforce?: { readonly catalog?: ExtensionCatalog; readonly workflow: unknown };
 }
 
 const at = (id: string, ...rest: string[]) => ['plugins', id, ...rest];
@@ -49,14 +55,64 @@ function entryIssues(id: string, entry: unknown, manifest: unknown): Configurati
  * `enabled: false` is never checked, so config for a removed plugin may stay. With no `plugins` key
  * (`undefined`), nothing is validated. Pure: no I/O and no registry import.
  */
-export function pluginEntryIssues({ plugins, manifests }: PluginValidationInput): ConfigurationError[] {
-  if (plugins === undefined) return [];
+export function pluginEntryIssues({ plugins, manifests, enforce }: PluginValidationInput): ConfigurationError[] {
+  const enforced = enforce === undefined ? [] : enforcedExtensionIssues({ plugins, manifests, enforce });
+  if (plugins === undefined) return enforced;
   if (!isMapping(plugins)) {
     return [new ConfigurationError('plugins must be a mapping of plugin id to configuration.', { code: 'plugins-invalid', path: ['plugins'] })];
   }
-  return Object.entries(plugins).flatMap(([id, entry]) => {
+  const entries = Object.entries(plugins).flatMap(([id, entry]) => {
     if (isMapping(entry) && entry.enabled === false) return [];
     return entryIssues(id, entry, manifests.get(id));
+  });
+  return [...entries, ...enforced];
+}
+
+/** On when the entry is not `enabled: false`; with no entry, on only if registered `defaultEnabled`. */
+function pluginIsOn(id: string, plugins: unknown, manifest: unknown): boolean {
+  if (manifest === undefined) return false;
+  const entry = isMapping(plugins) ? plugins[id] : undefined;
+  if (entry === undefined) return isMapping(manifest) && manifest.defaultEnabled === true;
+  return !(isMapping(entry) && entry.enabled === false);
+}
+
+/**
+ * The stages of an authored mapping (a list) or of a parsed document (a record whose claimed keys sit in
+ * `extensions`), each as one flat mapping with an `id`.
+ */
+function stageMappings(workflow: unknown): Record<string, unknown>[] {
+  const stages = isMapping(workflow) ? workflow.stages : undefined;
+  if (Array.isArray(stages)) return stages.filter(isMapping);
+  if (!isMapping(stages)) return [];
+  return Object.values(stages).filter(isMapping).map((stage) => ({
+    id: stage.id,
+    ...Object.assign({}, ...Object.values(isMapping(stage.extensions) ? stage.extensions : {})),
+  }));
+}
+
+/** The first stage key of `entry` set to a non-null value in the workflow, as `stages.<id>.<key>`. */
+function setEnforcedKey(entry: ExtensionCatalog[number], workflow: unknown): string | null {
+  const keys = Object.keys(entry.fields.stage?.properties ?? {});
+  for (const stage of stageMappings(workflow)) {
+    const key = keys.find((name) => stage[name] !== undefined && stage[name] !== null);
+    if (key !== undefined) return `stages.${String(stage.id)}.${key}`;
+  }
+  return null;
+}
+
+/** Entries marked `enforced` refuse a workflow that sets their keys while the plugin is off. */
+export function enforcedExtensionIssues(
+  input: Omit<PluginValidationInput, 'enforce'> & { readonly enforce: NonNullable<PluginValidationInput['enforce']> },
+): ConfigurationError[] {
+  const { plugins, manifests, enforce: { catalog = PLUGIN_EXTENSIONS, workflow } } = input;
+  return catalog.flatMap((entry) => {
+    if (entry.enforced !== true || pluginIsOn(entry.plugin, plugins, manifests.get(entry.plugin))) return [];
+    const where = setEnforcedKey(entry, workflow);
+    if (where === null) return [];
+    return [new ConfigurationError(
+      `${where} needs plugin "${entry.plugin}", which is disabled or not registered. Enable plugins.${entry.plugin} or remove the key.`,
+      { code: 'extension-plugin-disabled', path: ['plugins', entry.plugin] },
+    )];
   });
 }
 

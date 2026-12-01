@@ -1,4 +1,4 @@
-import type { ClientRegistry, ConfigOwner, PluginRegistry, SourcePosition } from '@nodeint/migent-kernel';
+import type { ClientRegistry, ConfigOwner, PluginRegistry, PluginValidationInput, SourcePosition } from '@nodeint/migent-kernel';
 import { z } from 'zod';
 
 import type { NativeOptionFacts } from './native-options.js';
@@ -24,12 +24,17 @@ export interface ModelEffortCheck {
   warning?: string;
 }
 
+/** The extension catalog type kernel's enforced-extension check takes. */
+export type EnforcedCatalog = NonNullable<NonNullable<PluginValidationInput['enforce']>['catalog']>;
+
 export interface DiagnoseOptions {
   /** What the clients' help says about their options. Absent: no help-based option diagnostics. */
   nativeOptionFacts?: NativeOptionFacts;
   clients: ClientRegistry;
   /** The static plugin registry, injected by cli. Absent means none registered. */
   plugins?: PluginRegistry;
+  /** The extension catalog whose `enforced` entries the workflow checks apply. Defaults to the static one. */
+  extensions?: EnforcedCatalog;
   which?: (command: string) => string | null;
   modelEffortChecks?: Readonly<Record<string, ModelEffortCheck>>;
 }

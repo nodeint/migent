@@ -46,6 +46,7 @@ import { freezeResponseContracts, type FrozenResponseContracts, readFrozenRespon
 import { sessionMapping } from './freeze-session-mapping.js';
 import { readTargets, resolveFreezeTargets } from './freeze-targets.js';
 import { type LegacyPolicyData, readLegacyFreeze } from './legacy-freeze.js';
+import { workflowFile } from './live-workflow.js';
 
 export const WORKFLOW_FREEZE_FILE = 'workflow.frozen.yaml';
 
@@ -95,7 +96,7 @@ export interface FreezeSource {
 function pluginFreeze(
   config: Record<string, unknown>,
   source: FreezeSource,
-  workflowBody: Record<string, unknown>,
+  workflow: { body: Record<string, unknown>; catalog: ExtensionCatalog },
 ): { plugins: PluginsFrozenEntries | undefined; classifiers: EntryClassifiers } {
   const hasPlugins = Object.hasOwn(config, 'plugins');
   if (hasPlugins && source.plugins === undefined) {
@@ -105,8 +106,9 @@ function pluginFreeze(
     });
   }
   if (source.plugins === undefined) return { plugins: undefined, classifiers: source.classifiers ?? {} };
+  source.plugins.enforce?.(config, workflow.body, workflow.catalog);
   return {
-    plugins: hasPlugins ? source.plugins.snapshot(config, workflowBody) : undefined,
+    plugins: hasPlugins ? source.plugins.snapshot(config, workflow.body) : undefined,
     classifiers: { ...source.classifiers, plugins: source.plugins.classify },
   };
 }
@@ -119,7 +121,7 @@ export function writeWorkflowFreeze(sessionDirectory: string, source: FreezeSour
   const { workspace, workflow, resolveClient, extensions: catalog = PLUGIN_EXTENSIONS } = source;
   const config = withPluginDefaults(loadWorkspaceConfig(workspace), source);
   const workflowBody = workflowMapping(workflow);
-  const { plugins, classifiers } = pluginFreeze(config, source, workflowBody);
+  const { plugins, classifiers } = pluginFreeze(config, source, { body: workflowBody, catalog });
   const roles: Record<string, string[]> = {};
   for (const role of roleNames(workflow)) roles[role] = loadRoleResponsibilities(config, role);
   const { written: targets, resolved, roleTargets } = resolveFreezeTargets(workflow, {
@@ -154,7 +156,10 @@ export function writeWorkflowFreeze(sessionDirectory: string, source: FreezeSour
 }
 
 /** Null when the file is missing. A broken file throws and names the path. */
-export function readWorkflowFreeze(sessionDirectory: string): WorkflowFreeze | null {
+export function readWorkflowFreeze(
+  sessionDirectory: string,
+  options: { readonly extensions?: ExtensionCatalog } = {},
+): WorkflowFreeze | null {
   const filePath = path.join(sessionDirectory, WORKFLOW_FREEZE_FILE);
   const parsed = readFreezeMapping(filePath);
   if (parsed === null) return null;
@@ -169,7 +174,7 @@ export function readWorkflowFreeze(sessionDirectory: string): WorkflowFreeze | n
   let workflow: WorkflowDocument;
   try {
     // Ownership comes from the freeze alone, never from the current catalog.
-    const recorded = recordedCatalog(extensions.records);
+    const recorded = recordedCatalog(extensions.records, options.extensions);
     // The live parser only rejects unknown keys from schema_version 5; a freeze is never lenient.
     const [stray] = unknownWorkflowKeys(workflowBody, recorded);
     if (stray !== undefined) throw new ConfigurationError(`Unknown workflow keys: ${stray}`);
@@ -193,8 +198,11 @@ export function readWorkflowFreeze(sessionDirectory: string): WorkflowFreeze | n
   };
 }
 
-export function loadFrozenWorkflow(sessionDirectory: string): WorkflowDocument | null {
-  return readWorkflowFreeze(sessionDirectory)?.workflow ?? null;
+export function loadFrozenWorkflow(
+  sessionDirectory: string,
+  options: { readonly extensions?: ExtensionCatalog } = {},
+): WorkflowDocument | null {
+  return readWorkflowFreeze(sessionDirectory, options)?.workflow ?? null;
 }
 
 export function frozenStageTarget(
@@ -226,24 +234,6 @@ function copyTarget(target: StageTarget, options: Record<string, string> = targe
 export function frozenRoleInstructions(freeze: WorkflowFreeze, role: string): string[] {
   if (!Object.hasOwn(freeze.roles, role)) throw new ConfigurationError(`Missing or invalid roles.${role}.`);
   return [...freeze.roles[role]];
-}
-
-/** The live workflow named by the session. A missing or invalid file throws. */
-export function requireLiveWorkflow(
-  workspace: string,
-  workflowPath: string | null,
-  workflowId: string | null,
-): WorkflowDocument {
-  if (workflowPath) {
-    const filePath = workflowFile(workspace, workflowPath);
-    const document = loadWorkflowDocument(filePath);
-    if (Object.keys(document.stages).length === 0) {
-      throw new ConfigurationError(`${document.id}: declares no stages.`);
-    }
-    return document;
-  }
-  if (workflowId) return loadNamedWorkflow(workspace, workflowId);
-  throw new ConfigurationError('Workflow not found.');
 }
 
 /** Where the live workflow is read from, and whether authoring warnings stay off stderr (`quiet`). */
@@ -557,10 +547,6 @@ function readRoles(value: unknown, filePath: string): Record<string, string[]> {
     roles[role] = [...raw];
   }
   return roles;
-}
-
-function workflowFile(workspace: string, workflowPath: string): string {
-  return path.isAbsolute(workflowPath) ? workflowPath : path.join(workspace, workflowPath);
 }
 
 function sourceFileHash(source: string | null): string | null {
