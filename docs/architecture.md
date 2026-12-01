@@ -45,7 +45,8 @@ default as a `before` interceptor of `conversation.resume`. `next` adds a respon
 workflows with `downstream` and records the recommendations on `execution.finished`. `summarizer` is advisory and
 opt-in: it writes `plugins/summarizer/summary.md` from the session snapshot and the bounded `artifacts` read.
 `autotitle` is advisory and opt-in: on `session.started` it makes one agent call and proposes a `title`, which the
-core applies only to a new (not prepared) session with no `title.json` yet. No third-party plugin extends Migent.
+core applies only to a session that is not a titled prepared one and has no `title.json` yet.
+No third-party plugin extends Migent.
 `invokeOnce` has one caller, the plugin host's `agents.invoke` call member (`src/plugin-host/agent-call.ts`). The
 plugin host in `engine` `src/plugin-host/` is the one subscriber, and the `plugins` section is the one registered
 config section.

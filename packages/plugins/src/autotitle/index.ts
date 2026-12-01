@@ -13,7 +13,7 @@ const DEFAULT_TIMEOUT_SEC = 60;
 export const autotitleManifest: PluginManifest = {
   id: AUTOTITLE_PLUGIN_ID,
   version: '1.0.0',
-  apiVersion: { major: 1, minor: 4 },
+  apiVersion: { major: 1, minor: 5 },
   advisory: true,
   uses: { operations: [], events: ['session.started'], session: [], artifacts: [], agents: true, title: true, config: [] },
   defaults: { timeout_sec: DEFAULT_TIMEOUT_SEC },
@@ -23,15 +23,22 @@ export const autotitleManifest: PluginManifest = {
 const NONE: readonly PluginEventProposal[] = [{ kind: 'none' }];
 
 function taskOf(input: Parameters<PluginHandler>[0]): string {
-  const { task } = input.session.status;
-  return typeof task === 'string' && task.trim() !== '' ? task : (input.session.task_summary ?? '');
+  const { session } = input;
+  if (typeof session.task === 'string' && session.task.trim() !== '') return session.task;
+  const { task } = session.status;
+  return typeof task === 'string' && task.trim() !== '' ? task : (session.task_summary ?? '');
 }
 
-/** One agent call per new session. A prepared session is user-titled, so it makes none. */
+/** One agent call per session without a title. A prepared session the user titled makes none. */
 const proposeTitle: PluginHandler = async (input, call) => {
-  if (input.session.trigger.event === 'session.activated') return NONE;
+  const activated = input.session.trigger.event === 'session.activated';
+  // The core rejects a title for a titled prepared session, so skip the agent call.
+  if (activated && typeof input.session.status.title === 'string' && input.session.status.title.trim() !== '') return NONE;
   const task = taskOf(input);
-  if (task.trim() === '') return NONE;
+  if (task.trim() === '') {
+    if (activated) throw new Error('No task text to title.');
+    return NONE;
+  }
   const result = await call.agents.invoke(buildPrompt(task));
   if (result.error !== null) throw new Error(`The title agent failed: ${result.error}`);
   const title = cleanTitle(result.text ?? '');

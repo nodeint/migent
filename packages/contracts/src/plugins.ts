@@ -18,7 +18,7 @@ export const PLUGIN_ARTIFACT_MODES = ['create_only', 'replace'] as const;
 /** The `hook` recorded for a failed activation. */
 export const PLUGIN_ACTIVATE_HOOK = 'activate';
 /** The plugin API version this core supports. A manifest needs the same major and a minor not above this one. */
-export const PLUGIN_API_VERSION = { major: 1, minor: 4 } as const;
+export const PLUGIN_API_VERSION = { major: 1, minor: 5 } as const;
 export const PLUGIN_ON_ERROR = ['ignore', 'stop', 'fail'] as const;
 export const PLUGIN_FAILURE_REASONS = ['error', 'timeout', 'invalid_intent', 'unavailable', 'version_changed', 'cancelled', 'stale'] as const;
 
@@ -334,6 +334,7 @@ export const PluginHookInput = Type.Object(
       id: Type.String(),
       workflow_id: nullable(Type.String()),
       task_summary: nullable(Type.String()),
+      task: Type.Optional(nullable(Type.String({ description: 'The start of task.md, at most 2,000 characters. Set for `session.started` only.' }))),
       status: Type.Record(Type.String(), Type.Unknown()),
       trigger: Type.Record(Type.String(), Type.Unknown()),
     }),

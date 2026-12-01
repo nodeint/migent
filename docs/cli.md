@@ -14,8 +14,9 @@ migent session run --workflow <workflow> --task "<task>"
 
 # Create a prepared session with an empty task.md and an editable workflow.yaml,
 # fill them in, then start it.
-# <title> is a display label, such as "some task title". The printed session_id is the next number (`1`, `2`, …).
+# <title> is an optional display label, such as "some task title". The printed session_id is the next number (`1`, `2`, …).
 migent session prepare "<title>" --workflow <workflow>
+migent session prepare --workflow <workflow>
 migent session run --session <session-id>
 
 # Resume a stopped workflow or role session.
@@ -68,8 +69,10 @@ over every stage. A problem exits 2 and creates or freezes nothing. Pass
 `--task` is one line on a workflow run. Migent writes it to
 `.migent/sessions/<session-id>/task.md`. The session id is the next number (`1`, `2`, …). The session
 title is that line. A longer task uses `session prepare`.
-`<title>` is the display label, such as `some task title`. Spaces and capitals
-stay. It must be one non-empty line. The command creates the session with status
+`<title>` is an optional display label, such as `some task title`. Spaces and capitals
+stay. When given, it must be one non-empty line; `""` is an error. Without it the session has no
+title, `--json` prints `title: null`, and `session list` and `session show` show the session id.
+The command creates the session with status
 `prepared`, an empty `task.md`, and an editable `workflow.yaml` copied from the
 named workflow, then prints `session_id`, `title`, `status`, `task_path`, and
 `workflow_path` on stdout. Write `task.md`, and any companion files in the same
@@ -84,8 +87,9 @@ At the first dispatch, Migent validates the draft, freezes it to
 `task.md` stops the next dispatch. The draft is the source for this session:
 edits to `.migent/workflows/<workflow>.yaml` do not change it, and
 `--refresh-workflow` rereads the draft. Older prepared sessions have no draft
-and keep the project workflow path stored in their manifest. The title stays
-the text from `prepare`.
+and keep the project workflow path stored in their manifest. A title from `prepare` stays
+as typed. An untitled prepared session gets a generated title when the `autotitle` plugin is enabled:
+the first 2,000 characters of `task.md` are sent to its agent when the session starts.
 
 On a role run, `--task` is the label for a new session and is stored as the title.
 The session id is the next number (`1`, `2`, …). `--task` cannot be

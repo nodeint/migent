@@ -29,14 +29,14 @@ const isFailed = (outcome: Applied | Failed): outcome is Failed => 'kind' in out
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 /**
- * Writes a generated title unless the core owns it already. A prepared session has an explicit title; an
- * existing record is a user or earlier generated title. Any throw becomes an advisory failure.
+ * Writes a generated title unless the core owns it already. A prepared session the user titled has an explicit
+ * title; an existing record is a user or earlier generated title. Any throw becomes an advisory failure.
  */
 function applyTitle(plugin: SelectedPlugin, target: ApplyTarget, title: string): Applied | Failed {
   const rejected = (reason: string): Applied => ({ result: { kind: 'title', status: 'rejected', reason } });
   try {
     const created = readParsedEvents(path.join(target.directory, 'events.jsonl')).find((event) => event.event === 'session.created');
-    if (created?.data.prepared === true) return rejected('explicit_title');
+    if (created?.data.prepared === true && typeof created.data.title === 'string' && created.data.title !== '') return rejected('explicit_title');
     const origin = { plugin: plugin.id, invocationId: target.invocationId };
     const written = target.store.applyGeneratedTitle(target.sessionId, title, origin);
     if (!written.applied) return rejected(written.reason);

@@ -31,9 +31,9 @@ First-party Migent plugins and their static registry. Internal; no stable public
 - `summarizer` is advisory and opt-in (`defaultEnabled` unset). It reads the snapshot and `artifacts()`, makes one agent
   call, and proposes `summary.md` in `replace` mode; the host applies it even after later events. It writes the header
   and title line itself. Keep `src/summarizer/build.ts` and `render.ts` pure.
-- `autotitle` is advisory and opt-in (`defaultEnabled` unset, plugin API 1.4, `uses.title`). It makes one agent call on
-  `session.started` for a new session, never an activated prepared one, and proposes a `title`. The core owns
-  eligibility and the write. Keep `src/autotitle/build.ts` and `clean.ts` pure.
+- `autotitle` is advisory and opt-in (`defaultEnabled` unset, plugin API 1.5, `uses.title`). It makes one agent call on
+  `session.started` for a new session or an untitled activated prepared one (task text from `session.task`),
+  and proposes a `title`. The core owns eligibility and the write. Keep `src/autotitle/build.ts` and `clean.ts` pure.
 - A plugin may declare a pure `validate(input)` (plugin API 1.1). `migent doctor`, session creation, and role creation
   call it for every enabled plugin and refuse the problems it returns.
 - A plugin may declare a pure `responseContract(input)` (plugin API 1.2) that returns `{ required, instructions }` or

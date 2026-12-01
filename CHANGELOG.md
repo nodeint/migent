@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added
+
+- `session prepare` takes an optional title. An untitled prepared session shows its id and, with the `autotitle` plugin
+  enabled, gets a generated title from `task.md` when it starts; `--json` prints `title: null` for it. Plugin API 1.5
+  adds the optional `session.task` (the start of `task.md`, at most 2,000 characters) to the `session.started` hook
+  input. ([#200](https://github.com/nodeint/migent/issues/200))
+
 ## 0.12.0
 
 ### Breaking

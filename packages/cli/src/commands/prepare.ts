@@ -7,14 +7,14 @@ import { requireCurrentSchema } from '../migrate.js';
 
 export function prepareWorkflowSession(
   workspace: string,
-  input: { sessionId: string; workflowId: string; priorSessionId: string | null },
+  input: { title: string | null; workflowId: string; priorSessionId: string | null },
 ): number {
-  const { sessionId, workflowId, priorSessionId } = input;
+  const { title, workflowId, priorSessionId } = input;
   requireCurrentSchema(workspace);
-  const id = createPreparedSession(workspace, { title: sessionId, workflowId, priorSessionId });
+  const id = createPreparedSession(workspace, { title, workflowId, priorSessionId });
   const payload: Static<typeof PrepareResult> = {
     session_id: id,
-    title: sessionId.trim(),
+    title: title === null ? null : title.trim(),
     status: 'prepared' as const,
     task_path: relativeTaskPath(id),
     workflow_path: relativeWorkflowPath(id),

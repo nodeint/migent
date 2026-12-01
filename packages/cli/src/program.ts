@@ -428,17 +428,17 @@ function registerSessionRunCommands(session: Command, status: CliStatus): void {
   session
     .command('prepare')
     .description('Create a prepared session with task.md and an editable workflow.yaml, then exit. Fill them in, then session run --session <id>.')
-    .argument('<title>', 'Session title shown in the list, such as "some task title". The session id is a UUID.')
+    .argument('[title]', 'Optional session title shown in the list, such as "some task title". Without it the list shows the session id, and the autotitle plugin can generate a title from task.md when the session starts.')
     .requiredOption('--workflow <workflow>', 'Workflow id, or a path to a workflow file.')
     .option('--prior <session>', PRIOR_HELP)
     .addHelpText(
       'after',
-      `${exitText(['Exit 0 when the session is prepared.', 'Exit 2 on a configuration error.'])}Examples:\n  migent session prepare "some task title" --workflow plan\n`,
+      `${exitText(['Exit 0 when the session is prepared.', 'Exit 2 on a configuration error.'])}Examples:\n  migent session prepare "some task title" --workflow plan\n  migent session prepare --workflow plan\n`,
     )
-    .action(act(status, (id: string, options: OptionValues) =>
+    .action(act(status, (title: string | undefined, options: OptionValues) =>
         prepareWorkflowSession(
           findWorkspace(invocationCwdPath()),
-          { sessionId: id, workflowId: String(options.workflow), priorSessionId: optionalText(options.prior) },
+          { title: title ?? null, workflowId: String(options.workflow), priorSessionId: optionalText(options.prior) },
         ),
       ),
     );

@@ -25,12 +25,12 @@ const DEMO_ENABLED = 'plugins:\n  demo:\n    enabled: true\n';
 
 function titlePlugin(
   handlers: Partial<Record<PluginHook, PluginHandler>>,
-  options: { declareTitle?: boolean; advisory?: boolean } = {},
+  options: { declareTitle?: boolean; advisory?: boolean; id?: string } = {},
 ): Plugin {
-  const { declareTitle = true, advisory = true } = options;
+  const { declareTitle = true, advisory = true, id = 'demo' } = options;
   return {
     manifest: {
-      id: 'demo', version: '1.0.0', apiVersion: { major: 1, minor: 4 }, advisory, configSchema: schema,
+      id, version: '1.0.0', apiVersion: { major: 1, minor: 5 }, advisory, configSchema: schema,
       uses: {
         operations: [], session: [], artifacts: [], agents: false, config: [],
         events: Object.keys(handlers) as PluginHook[],
@@ -136,6 +136,44 @@ test('a prepared session keeps its explicit title and records rejected explicit_
   expect(decision?.data.results).toEqual([{ kind: 'title', status: 'rejected', reason: 'explicit_title' }]);
   expect(decision?.raw.summary).toBeUndefined();
   expect(() => readFileSync(titleFile(root, sessionId))).toThrow();
+});
+
+test('an untitled prepared session receives the task.md text and takes the generated title', async () => {
+  const root = workspace();
+  const sessionId = createPreparedSession(root, { title: null, workflowId: 'chain' });
+  writeFileSync(path.join(directoryOf(root, sessionId), 'task.md'), '\n  Do it.\n', 'utf8');
+  const seen: unknown[] = [];
+  const handler: PluginHandler = (input) => {
+    seen.push(input.session.task);
+    return Promise.resolve([{ kind: 'title', title: 'Generated' }]);
+  };
+  await run([titlePlugin({ 'session.started': handler })], { root, sessionId, startPrepared: true });
+  expect(seen).toEqual(['Do it.']);
+  expect(titleOf(root, sessionId)).toMatchObject({ title: 'Generated', source: 'generated', history: [] });
+});
+
+test('the task excerpt is captured when session.started is queued, not when a handler builds its input', async () => {
+  const root = workspace('plugins:\n  other:\n    enabled: true\n  demo:\n    enabled: true\n');
+  const sessionId = createPreparedSession(root, { title: null, workflowId: 'chain' });
+  const taskPath = path.join(directoryOf(root, sessionId), 'task.md');
+  writeFileSync(taskPath, 'Original.\n', 'utf8');
+  const seen: unknown[] = [];
+  // 'other' is first in the chain and rewrites task.md before 'demo' gets its input for the same trigger.
+  const rewrite: PluginHandler = () => {
+    writeFileSync(taskPath, 'Rewritten.\n', 'utf8');
+    return Promise.resolve([{ kind: 'none' }]);
+  };
+  const observe: PluginHandler = (input) => {
+    seen.push(input.session.task);
+    return Promise.resolve([{ kind: 'none' }]);
+  };
+  const plugins = [
+    titlePlugin({ 'session.started': rewrite }, { id: 'other', declareTitle: false }),
+    titlePlugin({ 'session.started': observe }),
+  ];
+  await run(plugins, { root, sessionId, startPrepared: true });
+  expect(readFileSync(taskPath, 'utf8')).toBe('Rewritten.\n');
+  expect(seen).toEqual(['Original.']);
 });
 
 test('a title already generated for the session is rejected as already_generated and kept', async () => {

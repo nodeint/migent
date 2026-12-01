@@ -100,6 +100,36 @@ test('an activated prepared session keeps its title and makes no agent call', as
   expect(existsSync(path.join(root, '.migent', 'sessions', id, 'title.json'))).toBe(false);
 });
 
+test('session prepare without a title records none and the list shows the session id', async () => {
+  const root = setup(new TitleClient([OK]));
+  const prepared = await capture(() => main(['session', 'prepare', '--workflow', 'wf'], root));
+  expect(prepared.value).toBe(0);
+  const body = JSON.parse(prepared.stdout) as { session_id: string; title: unknown };
+  const id = body.session_id;
+  expect(body.title).toBeNull();
+  const directory = path.join(root, '.migent', 'sessions', id);
+  expect(readFileSync(path.join(directory, 'manifest.yaml'), 'utf8')).not.toContain('title:');
+  const created = readParsedEvents(path.join(directory, 'events.jsonl')).find((event) => event.event === 'session.created');
+  expect(created?.data).not.toHaveProperty('title');
+  expect((await listOf(root)).find((row) => row.session === id)?.title).toBe(id);
+});
+
+test('an untitled prepared session gets a generated title from the task.md text', async () => {
+  const client = new TitleClient([OK]);
+  const root = setup(client);
+  const id = createPreparedSession(root, { title: null, workflowId: 'wf' });
+  writeFileSync(path.join(root, '.migent', 'sessions', id, 'task.md'), '\n\n  fix the login bug\nwith details', 'utf8');
+  expect((await capture(() => main(['session', 'run', '--workflow', 'wf', '--session', id], root))).value).toBe(0);
+  expect(client.titlePrompts).toHaveLength(1);
+  expect(client.titlePrompts[0]).toContain('with details');
+  expect(titleRecord(root, id)).toMatchObject({ title: 'Fix the login bug', source: 'generated', plugin: 'autotitle', history: [] });
+});
+
+test('an empty prepare title is still a configuration error', async () => {
+  const root = setup(new TitleClient([OK]));
+  expect((await capture(() => main(['session', 'prepare', '', '--workflow', 'wf'], root))).value).toBe(2);
+});
+
 test('a rename while the title agent is paused survives and the proposal is rejected as user_title', async () => {
   const root = writeFakeWorkflowWorkspace({ wf: WORKFLOW });
   workspaces.push(root);
