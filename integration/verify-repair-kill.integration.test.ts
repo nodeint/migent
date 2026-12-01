@@ -1,4 +1,5 @@
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,6 +11,15 @@ import { COMPLETE, FAKE_CURSOR, FAKE_LOG, FAKE_SCRIPT, GROK_CONFIG, installScrip
 const CLI = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'packages', 'cli', 'dist', 'index.js');
 const WAIT_MS = 30_000;
 const POLL_MS = 100;
+/** Bound for one child to exit after it was signalled. Kept well inside the test deadline below. */
+const EXIT_WAIT_MS = 5_000;
+/** Bound for one `taskkill` of the bystander on Windows. */
+const BYSTANDER_KILL_MS = 3_000;
+/**
+ * Budget of the negative test: the first kill (3 s), the exit wait (5 s) and the final kill (3 s) total 11 s.
+ * The rest is headroom, and it stays below the 30 s Windows default.
+ */
+const EXIT_TEST_TIMEOUT_MS = 20_000;
 /** The fixture writes this file, in the workspace, when the process holding the repair prompt starts. */
 const REPAIR_MARKER = 'repair-prompt.json';
 
@@ -33,9 +43,9 @@ function isAlive(pid: number): boolean {
 }
 
 /** Ends one process and everything it started. A plain SIGKILL would leave a provider child running. */
-function killTree(pid: number | undefined): void {
+function killTree(pid: number | undefined, timeoutMs: number = WAIT_MS): void {
   if (pid === undefined || !isAlive(pid)) return;
-  if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { timeout: WAIT_MS });
+  if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { timeout: timeoutMs });
   else process.kill(pid, 'SIGKILL');
 }
 
@@ -44,6 +54,21 @@ async function waitFor(description: string, ready: () => boolean): Promise<void>
   while (!ready()) {
     if (Date.now() > deadline) throw new Error(`Timed out after ${WAIT_MS} ms waiting for ${description}.`);
     await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+  }
+}
+
+/** Resolves when `child` has exited. Rejects after `ms`. The timer and the listener are released either way. */
+async function waitForExit(child: ChildProcess, ms: number): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ms);
+  try {
+    await once(child, 'exit', { signal: controller.signal });
+  } catch (error) {
+    if (controller.signal.aborted) throw new Error('The bystander did not exit.', { cause: error });
+    throw error;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -68,7 +93,7 @@ function startBystander(): ChildProcess {
  */
 async function runWithCleanup(
   body: () => Promise<void>,
-  steps: readonly (() => void)[],
+  steps: readonly (() => void | Promise<void>)[],
   bystander: ChildProcess,
 ): Promise<void> {
   const failures: unknown[] = [];
@@ -80,14 +105,14 @@ async function runWithCleanup(
   }
   for (const step of steps) {
     try {
-      step();
+      await step();
     } catch (error) {
       failures.push(error);
     }
   }
   const survived = bystander.pid !== undefined && isAlive(bystander.pid);
   try {
-    killTree(bystander.pid);
+    killTree(bystander.pid, BYSTANDER_KILL_MS);
   } catch (error) {
     failures.push(error);
   }
@@ -233,6 +258,21 @@ test('cleanup errors surface when the body succeeded, and the bystander is still
 test('cleanup that ends a process the test does not own is reported', async () => {
   const bystander = startBystander();
   const { pid } = bystander;
-  const failure = runWithCleanup(() => Promise.resolve(), [() => killTree(pid)], bystander);
-  await expect(failure).rejects.toThrow('test cleanup failed');
-});
+  const failure = runWithCleanup(
+    () => Promise.resolve(),
+    [
+      async () => {
+        killTree(pid, BYSTANDER_KILL_MS);
+        // A signalled POSIX child stays observable until it exits, so the survival check must follow its exit.
+        await waitForExit(bystander, EXIT_WAIT_MS);
+      },
+    ],
+    bystander,
+  );
+  const error: unknown = await failure.then(
+    () => null,
+    (caught: unknown) => caught,
+  );
+  expect(error).toBeInstanceOf(AggregateError);
+  expect((error as AggregateError).errors).toEqual([new Error('cleanup ended a process this test does not own')]);
+}, EXIT_TEST_TIMEOUT_MS);
