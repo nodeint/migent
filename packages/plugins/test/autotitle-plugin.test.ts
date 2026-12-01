@@ -43,9 +43,14 @@ async function handlerOf(): Promise<PluginHandler> {
   return handlers.get('session.started')!;
 }
 
-const inputOf = (event: string, task: string): PluginHookInput => ({
+const inputOf = (
+  event: string,
+  task: string,
+  extra: Record<string, unknown> = {},
+  status: Record<string, unknown> = {},
+): PluginHookInput => ({
   hook: 'session.started',
-  session: { id: 's', task_summary: null, status: { task }, trigger: { event } },
+  session: { id: 's', task_summary: null, status: { task, ...status }, trigger: { event }, ...extra },
 }) as unknown as PluginHookInput;
 
 function callOf(reply: { text: string | null; error: string | null }) {
@@ -60,9 +65,25 @@ test('a new session proposes the cleaned title from one agent call', async () =>
   expect(prompts).toHaveLength(1);
 });
 
-test('an activated prepared session makes no agent call', async () => {
+test('an activated prepared session with a title makes no agent call', async () => {
   const { call, prompts } = callOf({ text: 'x', error: null });
-  expect(await (await handlerOf())(inputOf('session.activated', 'task'), call)).toEqual([{ kind: 'none' }]);
+  const input = inputOf('session.activated', '', { task: 'task body' }, { title: 'My title' });
+  expect(await (await handlerOf())(input, call)).toEqual([{ kind: 'none' }]);
+  expect(prompts).toHaveLength(0);
+});
+
+test('an activated untitled prepared session titles from the task.md text', async () => {
+  const { call, prompts } = callOf({ text: 'Fix login', error: null });
+  const input = inputOf('session.activated', '', { task: 'fix the login bug' });
+  expect(await (await handlerOf())(input, call)).toEqual([{ kind: 'title', title: 'Fix login' }]);
+  expect(prompts).toHaveLength(1);
+  expect(prompts[0]).toContain('fix the login bug');
+});
+
+test('an activated untitled session with no task text fails', async () => {
+  const { call, prompts } = callOf({ text: 'x', error: null });
+  const input = inputOf('session.activated', '', { task: null });
+  await expect((await handlerOf())(input, call)).rejects.toThrow('No task text to title.');
   expect(prompts).toHaveLength(0);
 });
 

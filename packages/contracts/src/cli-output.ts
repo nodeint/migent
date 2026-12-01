@@ -492,7 +492,7 @@ export const RoleRunResult = Type.Object(
 );
 export const RoleRunResults = listOf(RoleRunResult);
 export const PrepareResult = Type.Object(
-  { session_id: Type.String(), title: Type.String(), status: Type.Literal('prepared'), task_path: Type.String(), workflow_path: Type.String() },
+  { session_id: Type.String(), title: nullable(Type.String()), status: Type.Literal('prepared'), task_path: Type.String(), workflow_path: Type.String() },
   { $id: id('cli/prepare'), title: 'session prepare' },
 );
 export const RepairResult = Type.Object(

@@ -8,7 +8,7 @@ import { expect, test } from 'vitest';
 import { loadFrozenWorkflow } from '../src/session-freeze.ts';
 import { SessionLock } from '../src/session-lock.ts';
 import { activatePreparedSession } from '../src/session-records.ts';
-import { freezeSessionTask } from '../src/task-file.ts';
+import { freezeSessionTask, readTaskExcerpt } from '../src/task-file.ts';
 import { holdSessionLock, tempDir, writeSessionConfig } from './support.ts';
 
 const WORKFLOW = 'schema_version: 1\nid: solo\nstages:\n  - id: work\n    role: developer\n';
@@ -190,4 +190,19 @@ test('an older session gains task.md from its stored task', () => {
   unlinkSync(taskPath);
   const frozen = freezeSessionTask(workspace, sessionId);
   expect(readFileSync(frozen.taskFile, 'utf8')).toBe('Write a plan\n');
+});
+
+test('readTaskExcerpt trims first, cuts at 2,000 characters, and returns null for a missing or blank file', () => {
+  const workspace = workspaceWithWorkflow();
+  const sessionId = createPreparedSession(workspace, { title: null, workflowId: 'solo' });
+  expect(readTaskExcerpt(workspace, sessionId)).toBeNull();
+  const taskPath = path.join(workspace, '.migent', 'sessions', sessionId, 'task.md');
+  writeFileSync(taskPath, `${' \n'.repeat(1500)}real task\n`, 'utf8');
+  expect(readTaskExcerpt(workspace, sessionId)).toBe('real task');
+  writeFileSync(taskPath, 'a'.repeat(3000), 'utf8');
+  expect(readTaskExcerpt(workspace, sessionId)).toBe('a'.repeat(2000));
+  unlinkSync(taskPath);
+  expect(readTaskExcerpt(workspace, sessionId)).toBeNull();
+  mkdirSync(taskPath);
+  expect(readTaskExcerpt(workspace, sessionId)).toBeNull();
 });

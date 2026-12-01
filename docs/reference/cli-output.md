@@ -485,7 +485,7 @@ Type: object
 | Field | Type | Required | Notes | Description |
 | --- | --- | --- | --- | --- |
 | `session_id` | string | yes | | |
-| `title` | string | yes | | |
+| `title` | string \| null | yes | | |
 | `status` | `"prepared"` | yes | | |
 | `task_path` | string | yes | | |
 | `workflow_path` | string | yes | | |
@@ -1686,6 +1686,7 @@ Type: object
 | `session.id` | string | yes | | |
 | `session.workflow_id` | string \| null | yes | | |
 | `session.task_summary` | string \| null | yes | | |
+| `session.task` | string \| null | no | | The start of task.md, at most 2,000 characters. Set for `session.started` only. |
 | `session.status` | map of any | yes | | |
 | `session.trigger` | map of any | yes | | |
 | `execution` | object | no | | |

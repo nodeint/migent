@@ -101,6 +101,18 @@ export function requireTaskBody(workspace: string, sessionId: string): void {
   }
 }
 
+const TASK_EXCERPT_LIMIT = 2000;
+
+/** The trimmed start of task.md, at most 2,000 characters. Null when missing, unreadable, or blank. Never throws. */
+export function readTaskExcerpt(workspace: string, sessionId: string): string | null {
+  try {
+    const text = readTask(taskFilePath(workspace, sessionId))?.trim() ?? '';
+    return text === '' ? null : text.slice(0, TASK_EXCERPT_LIMIT);
+  } catch {
+    return null;
+  }
+}
+
 function readTask(filePath: string): string | null {
   if (!existsSync(filePath)) return null;
   return readFileSync(filePath, 'utf8');

@@ -110,4 +110,4 @@ export {
 export { DEBUG_LOG_FILENAME,DIAGNOSTICS_FILENAME, FAILURE_FILENAME } from './session-store.js';
 export { clearInFlightExecution, clearInFlightExecutions, noteInFlightExecution } from './session-store.js';
 export { relativeTaskPath } from './task-file.js';
-export { assertSingleLineTask, freezeSessionTask, requireTaskBody } from './task-file.js';
+export { assertSingleLineTask, freezeSessionTask, readTaskExcerpt, requireTaskBody } from './task-file.js';

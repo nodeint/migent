@@ -524,8 +524,8 @@ test('an artifacts read is evidence at the current basis seq: it re-runs once wh
   expect(client.calls[0]?.prompt).toMatch(/^ART2 /);
 });
 
-test('an API 1.4 manifest is accepted, and a minor above 4 is not', async () => {
+test('an API 1.5 manifest is accepted, and a minor above 5 is not', async () => {
   const { isSupportedPluginApiVersion } = await import('@nodeint/migent-contracts');
-  expect(isSupportedPluginApiVersion({ major: 1, minor: 4 })).toBe(true);
-  expect(isSupportedPluginApiVersion({ major: 1, minor: 5 })).toBe(false);
+  expect(isSupportedPluginApiVersion({ major: 1, minor: 5 })).toBe(true);
+  expect(isSupportedPluginApiVersion({ major: 1, minor: 6 })).toBe(false);
 });

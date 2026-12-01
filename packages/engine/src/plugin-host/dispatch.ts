@@ -15,7 +15,7 @@ import {
 } from '@nodeint/migent-contracts';
 import type { ClientRegistry, StageTarget } from '@nodeint/migent-kernel';
 import { CancellationRequested, cancellationSignal, loadWorkspaceConfig, logProgress, resolvePluginTarget, utcNow } from '@nodeint/migent-kernel';
-import { assertSessionLockHeld, readBasisSeq, readParsedEvents, readSessionArtifacts, readSessionSnapshot, resumeFacts, sessionEventLog, SessionStore, subscribeSessionEvents } from '@nodeint/migent-session';
+import { assertSessionLockHeld, readBasisSeq, readParsedEvents, readSessionArtifacts, readSessionSnapshot, readTaskExcerpt, resumeFacts, sessionEventLog, SessionStore, subscribeSessionEvents } from '@nodeint/migent-session';
 
 import { bindTarget } from '../agent-invocation.js';
 import type { InterceptorChain } from '../runtime/interception.js';
@@ -42,6 +42,8 @@ interface Trigger {
   readonly hook: PluginHook;
   readonly seq: number | null;
   readonly record: Readonly<Record<string, unknown>> | null;
+  /** The task.md excerpt captured when `session.started` was queued. */
+  readonly task?: string | null;
 }
 
 /** `execution.<status>` events that finish an execution. */
@@ -167,7 +169,8 @@ export class PluginHost {
     if (this.unsubscribe === null) return;
     const events = readParsedEvents(path.join(this.directory, 'events.jsonl'));
     const last = events.filter((event) => event.event === 'session.created' || event.event === 'session.activated').at(-1);
-    this.enqueue({ hook: HOOK_STARTED, seq: last?.seq ?? null, record: last === undefined ? null : last.raw });
+    const task = readTaskExcerpt(this.workspace, this.sessionId);
+    this.enqueue({ hook: HOOK_STARTED, seq: last?.seq ?? null, record: last === undefined ? null : last.raw, task });
   }
 
   /**
@@ -561,6 +564,7 @@ export class PluginHost {
         task_summary: typeof status.title === 'string' ? status.title : null,
         status,
         trigger: trigger.record ?? {},
+        ...(trigger.hook === HOOK_STARTED ? { task: trigger.task ?? null } : {}),
       },
     };
     const executionId = typeof trigger.record?.execution_id === 'string' ? trigger.record.execution_id : null;

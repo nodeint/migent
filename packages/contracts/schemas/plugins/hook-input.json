@@ -66,6 +66,17 @@
             }
           ]
         },
+        "task": {
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "The start of task.md, at most 2,000 characters. Set for `session.started` only."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "status": {
           "type": "object",
           "patternProperties": {

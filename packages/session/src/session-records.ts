@@ -173,15 +173,15 @@ export function createWorkflowSession(
 }
 
 export interface CreatePreparedSessionInput {
-  readonly title: string;
+  readonly title: string | null;
   readonly workflowId: string;
   readonly priorSessionId?: string | null;
 }
 
 export function createPreparedSession(workspace: string, input: CreatePreparedSessionInput): string {
   const { title, workflowId, priorSessionId } = input;
-  const sessionTitle = title.trim();
-  assertSessionTitle(sessionTitle);
+  const sessionTitle = title === null ? null : title.trim();
+  if (sessionTitle !== null) assertSessionTitle(sessionTitle);
   const workflow = loadNamedWorkflow(workspace, workflowId);
   const resolvedId = workflow.id;
   const resolvedPrior = resolvePriorSessionId(workspace, workflow, priorSessionId);
@@ -194,7 +194,7 @@ export function createPreparedSession(workspace: string, input: CreatePreparedSe
     `# Start with: migent session run --session ${sessionId}\n`;
   const manifestLines = [
     `session_id: ${quotedSessionId(sessionId)}`,
-    `title: ${JSON.stringify(sessionTitle)}`,
+    ...(sessionTitle === null ? [] : [`title: ${JSON.stringify(sessionTitle)}`]),
     `workflow_id: ${resolvedId}`,
     `workflow_path: ${workflowRelativePath}`,
     `created_at: ${createdAt}`,
@@ -209,7 +209,7 @@ export function createPreparedSession(workspace: string, input: CreatePreparedSe
       appendSessionCreated(sessionDirectory, createdAt, {
         workflow_id: resolvedId,
         workflow_path: workflowRelativePath,
-        title: sessionTitle,
+        ...(sessionTitle === null ? {} : { title: sessionTitle }),
         prior_session_id: resolvedPrior,
         prepared: true,
       });

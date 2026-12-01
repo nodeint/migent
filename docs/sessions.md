@@ -18,7 +18,7 @@ next number in the workspace (`1`, `2`, `3`, …): the highest numeric directory
 Older UUID and timestamp ids stay valid and are ignored when numbering. `manifest.yaml`
 stores `session_id` and `prior_session_id` as quoted strings, and also records `title`. A workflow or role session sets
 `title` to its one-line task. `session prepare` sets `title` to the text you
-pass, creates an empty `task.md`, and copies the workflow to an editable
+pass, or leaves it out when you pass none, creates an empty `task.md`, and copies the workflow to an editable
 `workflow.yaml`. The title is for display, so spaces and capitals stay.
 A session written by an older Migent has no `title`. List and
 show use `session_id` for that session.
@@ -193,9 +193,10 @@ The session-level files have distinct purposes:
   `binary`; a read error is `unreadable`; a file past the total budget is `too_large_total`. The read is recorded as
   snapshot evidence at the current `basis_seq`.
 - The `autotitle` plugin is advisory and opt-in. It needs `plugins.autotitle.enabled: true` and an `agent`; it has no
-  default agent. On `session.started` of a new session (not an activated prepared one) it makes one agent call per
-  session and proposes a title; the core writes it to `title.json` with `source: generated` only when the session has
-  no earlier `title.json`. The first 2,000 characters of the task text are sent to the configured agent. The plugin
+  default agent. On `session.started` of a new session, or of an activated prepared session that has no title, it makes
+  one agent call per session and proposes a title; the core writes it to `title.json` with `source: generated` only
+  when the session has no earlier `title.json`. The first 2,000 characters of the task text (for a prepared session,
+  `task.md`) are sent to the configured agent. The plugin
   keeps the first non-blank line of the answer, strips a `Title:` prefix, leading `#` and surrounding quotes, collapses
   whitespace and cuts at 80 characters on a word boundary, or hard at 80 when the text has no space. A failed call,
   blank output or nothing left after cleanup records `plugin.failed` and keeps the manifest title. The default
@@ -217,12 +218,13 @@ The session-level files have distinct purposes:
   session directory. They do not include the task text. The first dispatch
   records a hash of `task.md`. A later change stops the next dispatch.
 - `title.json` is written by `migent session rename` and by the core when a plugin proposes a `title`
-  (plugin API 1.4). It holds the current `title`, `updated_at`, `source` (`user` or `generated`; a record
+  (plugin API 1.4; 1.5 adds the task text to the `session.started` input). It holds the current `title`,
+  `updated_at`, `source` (`user` or `generated`; a record
   without it counts as `user`), and a `history` of earlier titles with timestamps. A generated record also
   holds `plugin` and `invocation_id`. Each new history entry has a `source` for the title it replaced:
   `user`, `generated` or `manifest` (the creation title). Older entries have none. The core accepts a
-  generated title only from `session.started`, only for a session that is not prepared, and only while no
-  `title.json` exists, so a rename always wins and a generated title is written once.
+  generated title only from `session.started`, only for a session that is not a prepared session the user titled,
+  and only while no `title.json` exists, so a rename always wins and a generated title is written once.
   The effective title is the `title.json` title,
   then the `title` in `manifest.yaml` (the creation title, never rewritten), then none. A missing or
   invalid `title.json` falls back to the manifest title. Rename takes no session lock, so it works
