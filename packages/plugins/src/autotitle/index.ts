@@ -15,7 +15,7 @@ export const autotitleManifest: PluginManifest = {
   version: '1.0.0',
   apiVersion: { major: 1, minor: 5 },
   advisory: true,
-  uses: { operations: [], events: ['session.started'], session: [], artifacts: [], agents: true, title: true, config: [] },
+  uses: { operations: [], events: ['session.started'], session: ['prior_artifacts'], artifacts: [], agents: true, title: true, config: [] },
   defaults: { timeout_sec: DEFAULT_TIMEOUT_SEC },
   configSchema: { type: 'object', properties: { ...LlmPluginConfig.properties, instructions: NonBlankString }, additionalProperties: false },
 };
@@ -39,7 +39,10 @@ const proposeTitle = (instructions: string | undefined): PluginHandler => async 
     if (activated) throw new Error('No task text to title.');
     return NONE;
   }
-  const result = await call.agents.invoke(buildPrompt({ task, instructions }));
+  const { handoff } = input.session.status;
+  const hasHandoff = handoff !== undefined && handoff !== null;
+  const priorArtifacts = hasHandoff ? (await call.session.priorArtifacts()).entries : undefined;
+  const result = await call.agents.invoke(buildPrompt({ task, instructions, priorArtifacts }));
   if (result.error !== null) throw new Error(`The title agent failed: ${result.error}`);
   const title = cleanTitle(result.text ?? '');
   if (title === '') throw new Error('The title agent returned no usable title.');

@@ -38,7 +38,9 @@ First-party Migent plugins and their static registry. Internal; no stable public
 - `autotitle` is advisory and opt-in (`defaultEnabled` unset, plugin API 1.5, `uses.title`). It takes optional
   `instructions`, placed after the fixed lines and before the task. It makes one agent call on `session.started` for a
   new session or an untitled activated prepared one (task text from `session.task`), and proposes a `title`. The core
-  owns eligibility and the write. Keep `src/autotitle/build.ts` and `clean.ts` pure.
+  owns eligibility and the write. It declares `prior_artifacts` in `uses.session` and, only when the session status has
+  a `handoff`, appends the entries of `priorArtifacts()` that have content after the task; a failed read throws. Keep
+  `src/autotitle/build.ts` and `clean.ts` pure.
 - A plugin may declare a pure `validate(input)` (plugin API 1.1). `migent doctor`, session creation, and role creation
   call it for every enabled plugin and refuse the problems it returns.
 - A plugin may declare a pure `responseContract(input)` (plugin API 1.2) that returns `{ required, instructions }` or

@@ -209,7 +209,11 @@ The session-level files have distinct purposes:
   `timeout_sec` is 60 seconds. Each call stores its prompt under `plugins/autotitle/calls/`, and its output there
   when a response was stored; a timeout can end the call before one is. Optional `instructions` (a non-blank string)
   are added to the prompt after the fixed lines and before the task; the 80-character limit wins over conflicting
-  instructions.
+  instructions. When the session has a `handoff` record (a session started or prepared with `--prior`), on either
+  trigger, the plugin reads `priorArtifacts()` and appends each entry that has content after the task under
+  `Prior session artifacts:`, marking shortened files and leaving out skipped ones. A failed read records
+  `plugin.failed`. These files can make the prompt large, so raise `timeout_sec` (default 60 seconds) when titling
+  sessions with big handoffs.
 - The `summarizer` plugin is advisory and opt-in. It needs `plugins.summarizer.enabled: true` and an `agent`. Each
   trigger makes one agent call and replaces `plugins/summarizer/summary.md`. `triggers` is a list of `completed`,
   `question`, `blocked`, `expired` and `execution`, without duplicates; the default is the first four and `[]` writes

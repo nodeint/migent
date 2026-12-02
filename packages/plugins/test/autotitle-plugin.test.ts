@@ -1,4 +1,4 @@
-import type { PluginCallContext, PluginHandler, PluginHookInput } from '@nodeint/migent-contracts';
+import type { PluginCallContext, PluginHandler, PluginHookInput, PluginPriorArtifact } from '@nodeint/migent-contracts';
 import { expect, test } from 'vitest';
 
 import { autotitlePlugin, buildTitlePrompt, cleanTitle } from '../src/index.ts';
@@ -112,6 +112,81 @@ test('buildPrompt without instructions keeps the fixed text', () => {
     'Task:',
     'Fix login',
   ].join('\n'));
+});
+
+const priorEntry = (over: Partial<PluginPriorArtifact>): PluginPriorArtifact => ({
+  name: 'approved-plan',
+  output: 'plan',
+  path: 'handoff/1/plan.md',
+  content: 'Plan body',
+  truncated: false,
+  skipped: null,
+  ...over,
+});
+
+test('buildPrompt appends prior artifacts after the task, marks shortened and omits skipped ones', () => {
+  const prompt = buildTitlePrompt({
+    task: 'Fix login',
+    instructions: 'Write in French.',
+    priorArtifacts: [
+      priorEntry({}),
+      priorEntry({ name: 'big-name', path: 'handoff/1/big.md', content: 'Cut', truncated: true }),
+      priorEntry({ path: 'handoff/1/gone.md', content: null, skipped: 'unreadable' }),
+    ],
+  });
+  expect(prompt).toBe([
+    'You write a short title for a Migent session from its task text.',
+    'Answer with the title only: one line of plain text, no quotes, at most 80 characters.',
+    'Describe what distinguishes this task from others.',
+    'Write in French.',
+    '',
+    'Task:',
+    'Fix login',
+    '',
+    'Prior session artifacts:',
+    '### approved-plan (handoff/1/plan.md)\nPlan body',
+    '### big-name (handoff/1/big.md) (shortened: the file is longer than shown)\nCut',
+  ].join('\n'));
+});
+
+test('buildPrompt with only skipped prior artifacts equals the prompt without them', () => {
+  const skipped = [priorEntry({ content: null, skipped: 'binary' })];
+  expect(buildTitlePrompt({ task: 'Fix login', priorArtifacts: skipped })).toBe(buildTitlePrompt({ task: 'Fix login' }));
+});
+
+function priorCallOf(entries: readonly PluginPriorArtifact[]) {
+  const { call, prompts } = callOf({ text: 'Fix login', error: null });
+  let reads = 0;
+  const session = { priorArtifacts: async () => { reads += 1; return { basis_seq: 1, source_session_id: '1', entries }; } };
+  return { call: { ...call, session } as unknown as PluginCallContext, prompts, reads: () => reads };
+}
+
+test.each(['session.created', 'session.activated'])('a session with a handoff reads prior artifacts on %s', async (event) => {
+  const { call, prompts, reads } = priorCallOf([priorEntry({})]);
+  const input = inputOf(event, 'fix the login bug', { task: 'fix the login bug' }, { handoff: { source_session_id: '1' } });
+  expect(await (await handlerOf())(input, call)).toEqual([{ kind: 'title', title: 'Fix login' }]);
+  expect(reads()).toBe(1);
+  expect(prompts[0]).toContain('### approved-plan (handoff/1/plan.md)\nPlan body');
+});
+
+test('a session without a handoff does not read prior artifacts', async () => {
+  const { call, reads } = priorCallOf([priorEntry({})]);
+  await (await handlerOf())(inputOf('session.created', 'fix the login bug'), call);
+  expect(reads()).toBe(0);
+});
+
+test('a skipped prior artifact still yields a title proposal', async () => {
+  const { call, prompts } = priorCallOf([priorEntry({ content: null, skipped: 'unreadable' })]);
+  const input = inputOf('session.created', 't', {}, { handoff: { source_session_id: '1' } });
+  expect(await (await handlerOf())(input, call)).toEqual([{ kind: 'title', title: 'Fix login' }]);
+  expect(prompts[0]).not.toContain('Prior session artifacts:');
+});
+
+test('a failing prior artifacts read propagates', async () => {
+  const { call } = callOf({ text: 'x', error: null });
+  const failing = { ...call, session: { priorArtifacts: async () => { throw new Error('read failed'); } } } as unknown as PluginCallContext;
+  const input = inputOf('session.created', 't', {}, { handoff: { source_session_id: '1' } });
+  await expect((await handlerOf())(input, failing)).rejects.toThrow('read failed');
 });
 
 test('buildPrompt places instructions between the fixed lines and the task', () => {
