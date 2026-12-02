@@ -97,7 +97,8 @@
             "enum": [
               "snapshot",
               "resume_facts",
-              "artifacts"
+              "artifacts",
+              "prior_artifacts"
             ]
           }
         },

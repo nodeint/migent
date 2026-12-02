@@ -1,9 +1,10 @@
 import { closeSync, lstatSync, openSync, readdirSync, readSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 
-import type { PluginArtifactSkip, PluginSessionArtifact, PluginSessionArtifacts } from '@nodeint/migent-contracts';
+import type { PluginArtifactSkip, PluginPriorArtifact, PluginPriorArtifacts, PluginSessionArtifact, PluginSessionArtifacts } from '@nodeint/migent-contracts';
 import { BYTES_PER_KIB, EXECUTIONS_DIRNAME, isAtomicTempName, MIGENT_DIRNAME, SESSIONS_DIRNAME } from '@nodeint/migent-kernel';
 
+import { readStatusFileState } from './query.js';
 import { orderedEvents, readExecutions, sessionIsCorrupt } from './session-facts.js';
 import { lastBasisSeq } from './session-snapshot.js';
 
@@ -136,4 +137,63 @@ export function readSessionArtifacts(workspace: string, sessionId: string): Plug
     }
   }
   return { basis_seq: basisSeq, entries: executions.flatMap((execution) => perExecution.get(execution.id) ?? []) };
+}
+
+const HANDOFF_DIRNAME = 'handoff';
+/** `handoff` plus at least one more path component. */
+const MIN_HANDOFF_PARTS = 2;
+
+/**
+ * The handoff file at `relative`, or null unless it is a regular file really inside `handoff/`. The path is the
+ * slash-delimited one `snapshotHandoff` writes, so only `/` separates components (a POSIX basename may hold a
+ * backslash). Every component, intermediate directories included, must be a real entry, not a link.
+ */
+function handoffFile(sessionDirectory: string, relative: unknown): string | null {
+  if (typeof relative !== 'string' || relative === '' || path.isAbsolute(relative)) return null;
+  const parts = relative.split('/');
+  const plain = parts.every((part) => part !== '' && part !== '.' && part !== '..' && (path.sep === '/' || !part.includes(path.sep)));
+  if (parts[0] !== HANDOFF_DIRNAME || parts.length < MIN_HANDOFF_PARTS || !plain) return null;
+  const root = path.join(sessionDirectory, HANDOFF_DIRNAME);
+  try {
+    let current = sessionDirectory;
+    for (const [index, part] of parts.entries()) {
+      current = path.join(current, part);
+      const stat = lstatSync(current);
+      if (index === parts.length - 1 ? !stat.isFile() : !stat.isDirectory()) return null;
+    }
+    return isInside(root, current) ? current : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The bounded content of the handoff files this session was bound to (`status.json` `handoff`), in handoff
+ * order, under the same per-file and total bounds as `readSessionArtifacts`. Only regular files really inside
+ * `handoff/` are read; anything else is `skipped: unreadable`. No usable handoff gives no entries.
+ */
+export function readPriorArtifacts(workspace: string, sessionId: string): PluginPriorArtifacts {
+  const sessionDirectory = path.join(workspace, MIGENT_DIRNAME, SESSIONS_DIRNAME, sessionId);
+  const basisSeq = lastBasisSeq(orderedEvents(sessionDirectory));
+  const none: PluginPriorArtifacts = { basis_seq: basisSeq, source_session_id: null, entries: [] };
+  if (sessionIsCorrupt(sessionDirectory)) return none;
+  const { handoff } = readStatusFileState(path.join(sessionDirectory, 'status.json')).status;
+  if (typeof handoff !== 'object' || handoff === null) return none;
+  const { source_session_id: source, artifacts } = handoff as Record<string, unknown>;
+  if (typeof source !== 'string' || typeof artifacts !== 'object' || artifacts === null) return none;
+  let remaining = ARTIFACT_TOTAL_BYTES;
+  const entries: PluginPriorArtifact[] = [];
+  for (const [name, record] of Object.entries(artifacts)) {
+    const { output, path: relative } = (record ?? {}) as Record<string, unknown>;
+    const file = handoffFile(sessionDirectory, relative);
+    const { content, used } = file === null
+      ? { content: skipped('unreadable'), used: 0 }
+      : readOne(file, Math.min(ARTIFACT_FILE_BYTES, remaining));
+    remaining -= used;
+    entries.push({
+      name, output: typeof output === 'string' ? output : name,
+      path: typeof relative === 'string' ? relative : '', ...content,
+    });
+  }
+  return { basis_seq: basisSeq, source_session_id: source, entries };
 }

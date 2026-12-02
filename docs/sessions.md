@@ -192,6 +192,12 @@ The session-level files have distinct purposes:
   is cut at a UTF-8 boundary and marked `truncated`. A file that is not valid UTF-8, or has a NUL byte, is skipped as
   `binary`; a read error is `unreadable`; a file past the total budget is `too_large_total`. The read is recorded as
   snapshot evidence at the current `basis_seq`.
+- Plugin API 1.5 adds `call.session.priorArtifacts()`, declared as `prior_artifacts` in `uses.session`. It returns the
+  content of the files bound into this session's `handoff/` directory by `--prior`, in handoff order: the artifact
+  `name`, the source `output`, the relative `path`, `content`, `truncated` and `skipped`, plus `source_session_id`.
+  Only regular files really inside `handoff/` are read; anything else is skipped as `unreadable`. The bounds are those
+  of `artifacts`. A session without a handoff returns `source_session_id: null` and no entries. The read is recorded as
+  snapshot evidence at the current `basis_seq`.
 - The `autotitle` plugin is advisory and opt-in. It needs `plugins.autotitle.enabled: true` and an `agent`; it has no
   default agent. On `session.started` of a new session, or of an activated prepared session that has no title, it makes
   one agent call per session and proposes a title; the core writes it to `title.json` with `source: generated` only

@@ -17,6 +17,9 @@ First-party Migent plugins and their static registry. Internal; no stable public
   returns bounded stage artifact content (32 KiB per file, 128 KiB in total, newest executions first). Never cache
   their result across invocations: a changed read makes the core discard the result and re-run the handler once,
   then record `stale`.
+- `call.session.priorArtifacts()` (plugin API 1.5) needs `prior_artifacts` in `uses.session`. It returns the bounded
+  content of this session's `handoff/` snapshot, in handoff order, with the same bounds as `artifacts()`. A session
+  without a handoff gets `source_session_id: null` and no entries. Only regular files inside `handoff/` are read.
 - A plugin reads only its own response extension payload: `execution.response_extension` in an `execution.finished`
   hook input (`null` when it has none), and `responseExtension` on each snapshot execution row (absent when it has
   none). No other plugin's payload appears there. Reading it adds no freshness rule.

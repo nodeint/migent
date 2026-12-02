@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-import type { PluginManifest, PluginResumeFacts, PluginSessionArtifacts, PluginSessionSnapshot } from '@nodeint/migent-contracts';
+import type { PluginManifest, PluginPriorArtifacts, PluginResumeFacts, PluginSessionArtifacts, PluginSessionSnapshot } from '@nodeint/migent-contracts';
 
 /**
  * What one `call.session` read returned, captured by the core. The plugin supplies none of it, so it cannot
@@ -14,6 +14,7 @@ export type ReadEvidence =
 export interface SessionReads {
   snapshot(): PluginSessionSnapshot;
   artifacts(): PluginSessionArtifacts;
+  priorArtifacts(): PluginPriorArtifacts;
   resumeFacts(executionId: string): PluginResumeFacts;
   /** The last non-`plugin.*` event seq now. */
   basis(): number | null;

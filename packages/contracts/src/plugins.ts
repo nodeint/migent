@@ -13,7 +13,7 @@ import type { PluginExtension } from './extension-catalog.js';
 /** The event kinds a plugin handler can observe. */
 export const PLUGIN_HOOKS = ['session.started', 'execution.finished', 'session.stopped', 'session.completed'] as const;
 export const PLUGIN_OPERATION_PHASES = ['before', 'after'] as const;
-export const PLUGIN_SESSION_READS = ['snapshot', 'resume_facts', 'artifacts'] as const;
+export const PLUGIN_SESSION_READS = ['snapshot', 'resume_facts', 'artifacts', 'prior_artifacts'] as const;
 export const PLUGIN_ARTIFACT_MODES = ['create_only', 'replace'] as const;
 /** The `hook` recorded for a failed activation. */
 export const PLUGIN_ACTIVATE_HOOK = 'activate';
@@ -242,6 +242,26 @@ export interface PluginSessionArtifacts {
   readonly entries: readonly PluginSessionArtifact[];
 }
 
+/** One file of the handoff this session was bound to (plugin API 1.5). `path` is relative to the session directory. */
+export interface PluginPriorArtifact {
+  /** The artifact name in the handoff record. */
+  readonly name: string;
+  /** The name of the output it came from in the source session. */
+  readonly output: string;
+  readonly path: string;
+  readonly content: string | null;
+  /** The content was cut at the per-file bound. */
+  readonly truncated: boolean;
+  readonly skipped: PluginArtifactSkip | null;
+}
+
+/** Detached, bounded content of this session's handoff snapshot, in handoff order. No handoff gives no entries. */
+export interface PluginPriorArtifacts {
+  readonly basis_seq: number | null;
+  readonly source_session_id: string | null;
+  readonly entries: readonly PluginPriorArtifact[];
+}
+
 /** What the resume gate knows about one execution. Unknown values are null. */
 export interface PluginResumeFacts {
   readonly completedAt: string | null;
@@ -301,6 +321,8 @@ export interface PluginCallContext extends PluginSharedContext {
     readonly resumeFacts: (executionId: string) => Promise<PluginResumeFacts>;
     /** Plugin API 1.3. Bounded content of the stage artifacts; needs `artifacts` in `uses.session`. */
     readonly artifacts: () => Promise<PluginSessionArtifacts>;
+    /** Plugin API 1.5. Bounded content of the handoff snapshot; needs `prior_artifacts` in `uses.session`. */
+    readonly priorArtifacts: () => Promise<PluginPriorArtifacts>;
   };
   readonly artifacts: {
     /** Builds the proposal for a declared artifact claim. Pure: nothing is written. */

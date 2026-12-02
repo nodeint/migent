@@ -10,7 +10,7 @@
       "entry": ["test/**/*.test.ts", "test/**/*-worker.ts"],
       "project": ["src/**/*.ts", "test/**/*.ts"],
       "ignoreDependencies": ["@nodeint/migent-.*"],
-      "ignoreBinaries": ["build"]
+      "ignoreBinaries": ["build", "mkfifo"]
     }
   },
   "ignore": ["**/fixtures/**"]

@@ -94,3 +94,14 @@ test('uses.title below plugin API 1.4 is rejected, and accepted at 1.4', () => {
   expect(() => createPluginRegistry([titlePlugin(3)])).toThrow(/uses\.title and needs plugin API 1\.4/);
   expect(createPluginRegistry([titlePlugin(4)]).ids()).toEqual(['a']);
 });
+
+const priorPlugin = (minor: number): Plugin => {
+  const base = titlePlugin(minor);
+  return { ...base, manifest: { ...base.manifest, uses: { ...base.manifest.uses, title: false, session: ['prior_artifacts'] } } };
+};
+
+test('prior_artifacts below plugin API 1.5 is rejected, and accepted at 1.5', () => {
+  expect(() => createPluginRegistry([priorPlugin(4)]))
+    .toThrow(/prior_artifacts in uses\.session and needs plugin API 1\.5/);
+  expect(createPluginRegistry([priorPlugin(5)]).ids()).toEqual(['a']);
+});
