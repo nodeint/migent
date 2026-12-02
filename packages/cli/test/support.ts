@@ -215,6 +215,17 @@ export function writeFakeWorkflowWorkspace(documents: Record<string, string>): s
   return workspace;
 }
 
+/** Rewrite the config and add a workflow at schema version 1, so the project is explicitly outdated. */
+export function makeSchemaOutdated(workspace: string): void {
+  const configPath = path.join(workspace, '.migent', 'config.yaml');
+  const config = readFileSync(configPath, 'utf8');
+  const outdated = config.replace(/^schema_version:.*$/m, 'schema_version: 1');
+  if (outdated === config) throw new Error('Fixture config has no schema_version line to outdate.');
+  writeFileSync(configPath, outdated, 'utf8');
+  const workflow = 'schema_version: 1\nid: legacy\nstages:\n  - { id: draft, role: planner }\n';
+  writeFileSync(path.join(workspace, '.migent', 'workflows', 'legacy.yaml'), workflow, 'utf8');
+}
+
 export function removeWorkspace(workspace: string): void {
   rmSync(workspace, { recursive: true, force: true });
 }

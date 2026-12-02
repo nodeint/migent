@@ -8,7 +8,6 @@ import { requestSessionCancel, sessionLockAlive,SessionStore } from '@nodeint/mi
 import { printError, printNotice } from '../display.js';
 import { writeJson } from '../emit.js';
 import { EXIT_CONFIG } from '../exits.js';
-import { requireCurrentSchema } from '../migrate.js';
 
 const POLL_MS = 250;
 
@@ -17,7 +16,6 @@ export async function cancelSession(
   sessionId: string,
   args: { waitSeconds: number; asJson: boolean },
 ): Promise<number> {
-  requireCurrentSchema(workspace);
   const directory = path.join(workspace, '.migent', 'sessions', sessionId);
   if (!existsSync(directory)) {
     printError(`Session ${sessionId} does not exist.`);

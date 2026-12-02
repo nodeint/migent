@@ -9,7 +9,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { formatBytes } from '../src/commands/delete.ts';
 import { cliHooks } from '../src/hooks.ts';
 import { main } from '../src/index.ts';
-import { capture, removeWorkspace, writeFakeWorkflowWorkspace } from './support.ts';
+import { capture, makeSchemaOutdated, removeWorkspace, writeFakeWorkflowWorkspace } from './support.ts';
 
 const workspaces: string[] = [];
 
@@ -166,4 +166,13 @@ test('a leftover from a failed removal is finished by rerunning the same filter,
   expect(readdirSync(tombstones)).toEqual([]);
   const dry = await run(workspace, '--status', 'completed', '--dry-run');
   expect(dry.value).toBe(0);
+});
+
+test('delete runs on a project with an outdated config schema', async () => {
+  const workspace = setup({ '1': { status: 'completed', ageDays: 40 } });
+  makeSchemaOutdated(workspace);
+  const result = await run(workspace, '1', '--yes');
+  expect(result.value).toBe(0);
+  expect(result.stderr).not.toContain('Schema is outdated');
+  expect(existsSync(dir(workspace, '1'))).toBe(false);
 });

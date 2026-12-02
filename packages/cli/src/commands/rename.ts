@@ -5,7 +5,6 @@ import { SessionStore } from '@nodeint/migent-session';
 import { printError } from '../display.js';
 import { writeJson } from '../emit.js';
 import { EXIT_CONFIG } from '../exits.js';
-import { requireCurrentSchema } from '../migrate.js';
 
 /** Change a session's display title without the session lock. Exit 2 for an unknown session or invalid title. */
 export function renameSession(
@@ -14,7 +13,6 @@ export function renameSession(
   asJson: boolean,
 ): number {
   const { sessionId, title } = target;
-  requireCurrentSchema(workspace);
   let result;
   try {
     result = new SessionStore(workspace).rename(sessionId, title);

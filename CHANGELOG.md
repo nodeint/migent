@@ -15,6 +15,12 @@
   content of the session's `handoff/` snapshot. ([#200](https://github.com/nodeint/migent/issues/200),
   [#198](https://github.com/nodeint/migent/issues/198))
 
+### Fixed
+
+- `session delete`, `session cancel`, and `session rename` no longer refuse to run on a project with an outdated or
+  newer config or workflow schema; they only read session files.
+  ([#199](https://github.com/nodeint/migent/issues/199))
+
 ## 0.12.0
 
 ### Breaking

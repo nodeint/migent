@@ -468,6 +468,9 @@ version 0. Both `.migent/config.yaml` and an existing
 merged configuration. Locations with neither a legacy provider nor a client stay
 unchanged for validation to report.
 
+`session cancel`, `session delete`, and `session rename` read only session files.
+They do not check config or workflow schema versions and run on an outdated or newer project.
+
 `migrate` prints the pending changes and asks before it writes. `--yes` writes
 without asking, for a caller that has no terminal. Declining leaves the files
 unchanged. Session files follow the same

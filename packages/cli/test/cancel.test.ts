@@ -6,7 +6,7 @@ import { SessionLock } from '@nodeint/migent-session';
 import { afterEach, expect, test } from 'vitest';
 
 import { main } from '../src/index.ts';
-import { capture, removeWorkspace, writeFakeWorkflowWorkspace } from './support.ts';
+import { capture, makeSchemaOutdated, removeWorkspace, writeFakeWorkflowWorkspace } from './support.ts';
 
 const workspaces: string[] = [];
 
@@ -65,6 +65,20 @@ test('cancel exits 1 when the holder keeps running past --wait', async () => {
     const result = await capture(() => main(['session', 'cancel', 's1', '--wait', '1', '--json'], workspace));
     expect(result.value).toBe(1);
     expect(JSON.parse(result.stdout).cancelled).toBe(false);
+  } finally {
+    lock.release();
+  }
+});
+
+test('cancel runs on a project with an outdated config schema', async () => {
+  const { workspace, directory } = sessionIn();
+  makeSchemaOutdated(workspace);
+  const lock = SessionLock.acquire(directory);
+  try {
+    lock.onCancelRequest(() => lock.release());
+    const result = await capture(() => main(['session', 'cancel', 's1', '--json'], workspace));
+    expect(result.value).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({ session_id: 's1', cancelled: true, status: 'active' });
   } finally {
     lock.release();
   }
