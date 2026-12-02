@@ -8,6 +8,8 @@ const TURN_PAD_WIDTH = 2;
 export const AGENT_TURN = 'agent.turn';
 export const REPLY_GATE = 'reply.gate';
 export const VERIFY_RUN = 'run.verify';
+export const LIFECYCLE_RUN = 'lifecycle.run';
+export const COMMANDS_RUN = 'commands.run';
 
 /** The detached form of a `GateFailure`. */
 export type GateFailureData = {
@@ -89,6 +91,56 @@ export type VerifyInput = {
   readonly redIfPassed: number;
   readonly redIfFailed: number;
   readonly maxVerify: number;
+};
+
+/** One lifecycle chain: every plugin whose trigger key is set for the point, in chain order. */
+export type LifecycleInput = {
+  readonly point: 'execution.starting' | 'outcome.proposed';
+  readonly turn: number;
+  /** Position in the chain; one invocation runs one plugin, so each directive is committed before the next runs. */
+  readonly index: number;
+  /** Opaque state of each plugin, from the previous invocation of this execution. */
+  readonly pluginState: { readonly [plugin: string]: PlainData };
+};
+
+/** What one plugin of the chain came to. A `failed` step is a fail-closed stage failure. */
+export type LifecycleStep = {
+  readonly plugin: string;
+  readonly kind: 'directive' | 'failed';
+  readonly directive: { readonly [key: string]: PlainData } | null;
+  readonly message: string | null;
+  readonly progressField: string | null;
+  /** The audit id of the invocation that produced the directive; null for a failed step. */
+  readonly invocationId: string | null;
+};
+
+/** The plugin at `index`, or none when the chain is empty; `last` is true when no plugin follows it. */
+export type LifecycleOutput = { readonly step: LifecycleStep | null; readonly last: boolean };
+
+/** `commands.run`: the capability's request plus the turn whose directory holds its logs. No field is interceptable. */
+export type CommandsInput = {
+  /** The plugin that asked, whose declared events the heartbeat record is checked against. */
+  readonly plugin: string;
+  readonly turn: number;
+  readonly commands: readonly string[];
+  readonly timeout_sec: number | null;
+  readonly started_event: {
+    readonly kind: string;
+    readonly payload: { readonly [key: string]: PlainData };
+    readonly summary?: string;
+  };
+  readonly heartbeat_event: { readonly kind: string };
+};
+
+export type CommandsOutput = {
+  readonly infra_error: string | null;
+  readonly commands: readonly {
+    readonly command: string;
+    readonly status: 'pass' | 'fail' | 'timed_out' | 'skipped';
+    readonly exit_code: number | null;
+    readonly log: string | null;
+    readonly tail: readonly string[];
+  }[];
 };
 
 export type VerifyOutput = {

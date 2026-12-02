@@ -29,13 +29,3 @@ roles:
     description: "Executes assigned repository operations."
     responsibilities:
       - "Own repository operations and their handoff artifacts within the assigned stage."
-
-plugins:
-  autotitle:
-    enabled: true
-    agent:
-      model: haiku
-  summarizer:
-    enabled: true
-    agent:
-      model: haiku

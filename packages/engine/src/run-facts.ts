@@ -8,7 +8,7 @@ import path from 'node:path';
 import type { CliClient, OutcomeContext } from '@nodeint/migent-kernel';
 import { resolveStageOutcome, spawnProviderSync } from '@nodeint/migent-kernel';
 import { StageOutcome } from '@nodeint/migent-kernel';
-import type { TurnKind } from '@nodeint/migent-prompts';
+import type { DeclaredTurnLines, TurnKind } from '@nodeint/migent-prompts';
 import { LEGACY_RESPONSE_PROTOCOL } from '@nodeint/migent-prompts';
 import type { ExecutionContext, SessionStore } from '@nodeint/migent-session';
 import { isRecord } from '@nodeint/migent-workflow';
@@ -23,10 +23,13 @@ const TURN_KINDS: readonly TurnKind[] = [
   'start', 'continue', 'reply', 'answers', 'repair', 'correction', 'response_correction', 'output_correction', 'handoff_correction',
 ];
 
-/** The kind of the execution's latest user turn, as saved in execution.json. */
-export function storedTurn(metadata: Record<string, unknown>): TurnKind | null {
+/**
+ * The kind of the execution's latest user turn, as saved in execution.json: a core kind, or one a catalog entry
+ * declares (`declared`, the union of the closing-line table).
+ */
+export function storedTurn(metadata: Record<string, unknown>, declared: DeclaredTurnLines = {}): string | null {
   const value = metadata.turn_kind;
-  return TURN_KINDS.find((kind) => kind === value) ?? null;
+  return TURN_KINDS.find((kind) => kind === value) ?? Object.keys(declared).find((kind) => kind === value) ?? null;
 }
 
 /**

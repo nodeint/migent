@@ -35,6 +35,8 @@ and session. Internal; no stable public API.
 | `OperationRuntime` | `src/runtime/operation-runtime.ts` | Generic operation cycle |
 | `runRoleExecution`, `roleDefinition`, `verifyOnlyDefinition`, `ExecutionApplier` | `src/execution/` | Role and verify-only executions on the runtime; the applier is the single writer |
 | `targetFromAgent`, `bindTarget`, `invokeOnce` | `src/agent-invocation.ts` | Resolve a live agent, bind a target to its client, run one provider turn with no stage (no production caller yet) |
+| `HostLifecycle` | `src/plugin-host/lifecycle.ts` | Trigger gating, fail-closed invocation, and directive validation of plugin lifecycle points |
+| `createLifecycleOperation`, `createCommandsOperation`, `OperationRuntime.invokeNested` | `src/execution/lifecycle-handler.ts`, `src/runtime/operation-runtime.ts` | One plugin per `lifecycle.run` cycle, each directive committed before the next; `commands.run` is its own operation, started from a handler through `invokeNested` under the same policy and interception |
 | `HostInterceptorChain` | `src/plugin-host/interception.ts` | Adapt registered interceptors into the runtime's `InterceptorChain`, in frozen chain order; failures follow `on_error` |
 | `readsStale`, `freshEvidence` | `src/plugin-host/evidence.ts` | Core-captured read evidence for `call.session` and its freshness check |
 | `PluginHost` | `src/plugin-host/dispatch.ts` | Run plugin hooks for one run: triggers, deadline, activation, proposal application, failure policy |

@@ -3,7 +3,7 @@ import Type, { type Static, type TSchema } from 'typebox';
 import { id, nullable } from './common.js';
 import { NonBlankString, RoleAgent } from './config.js';
 import { CONFIG_SECTION_KEY_PATTERN,type ConfigSection } from './config-sections.js';
-import type { PluginExtension } from './extension-catalog.js';
+import { LIFECYCLE_POINTS, type LifecyclePoint, type PluginExtension } from './extension-catalog.js';
 
 /**
  * Plugin contracts: manifest, shared LLM-plugin config, hook input, proposals and the invocation contexts, plus
@@ -76,6 +76,12 @@ export const PluginUses = Type.Object(
     agents: Type.Boolean({ description: 'The plugin calls an agent. Its config entry then needs an `agent`.' }),
     config: Type.Array(Type.String(), { description: 'Core config keys the plugin reads.' }),
     title: Type.Optional(Type.Boolean({ description: 'The plugin may propose a session title (plugin API 1.4).' })),
+    lifecycle: Type.Optional(Type.Array(Type.Enum(LIFECYCLE_POINTS), {
+      description: 'Lifecycle points the plugin registers a handler for (plugin API 1.5).',
+    })),
+    commands: Type.Optional(Type.Boolean({
+      description: 'A lifecycle handler may run shell commands through `call.commands.run` (plugin API 1.5).',
+    })),
   },
   { title: 'Plugin uses', description: 'Static declarations read without activating the plugin. Every context member checks them.' },
 );
@@ -324,6 +330,10 @@ export interface PluginActivationContext extends PluginSharedContext {
   readonly events: {
     readonly on: (kind: PluginHook, handler: PluginHandler) => void;
   };
+  /** Plugin API 1.5. At most one handler per point; needs the point in `uses.lifecycle`. */
+  readonly lifecycle: {
+    readonly on: (point: LifecyclePoint, handler: LifecycleHandler) => void;
+  };
 }
 
 export const PluginHookInput = Type.Object(
@@ -432,15 +442,22 @@ export interface LifecycleInvocationInput {
 export interface LifecycleDirectiveExtras {
   readonly state?: unknown;
   readonly progress?: unknown;
-  readonly events?: readonly { readonly kind: string; readonly payload: Readonly<Record<string, unknown>> }[];
+  readonly events?: readonly {
+    readonly kind: string;
+    readonly payload: Readonly<Record<string, unknown>>;
+    readonly summary?: string;
+  }[];
   readonly turn_files?: readonly { readonly name: string; readonly content: string }[];
-  readonly publish?: readonly string[];
   readonly carry?: readonly { readonly label: string; readonly path: string }[];
 }
 
 /** What a lifecycle handler proposes. The core decides and records. */
 export type LifecycleDirective = LifecycleDirectiveExtras & (
-  | { readonly directive: 'proceed' }
+  | {
+    readonly directive: 'proceed';
+    /** Declared file names already in the turn directory, copied to `artifacts/` after the execution save. */
+    readonly publish?: readonly string[];
+  }
   | { readonly directive: 'continue'; readonly prompt: string; readonly turn_kind: string }
   | {
     readonly directive: 'fail';
@@ -449,6 +466,48 @@ export type LifecycleDirective = LifecycleDirectiveExtras & (
     readonly resume_prompt?: string;
   }
 );
+
+/** One declared event the plugin asks the core to record before a command list runs, or while it runs. */
+export interface CommandsRunInput {
+  readonly commands: readonly string[];
+  readonly timeout_sec: number | null;
+  /** A declared event kind, recorded before the commands launch so a cancellation leaves it. */
+  readonly started_event: {
+    readonly kind: string;
+    readonly payload: Readonly<Record<string, unknown>>;
+    readonly summary?: string;
+  };
+  /** A declared event kind, recorded as `{ turn, command, elapsed_seconds }` while a command runs. */
+  readonly heartbeat_event: { readonly kind: string };
+}
+
+/** Raw result of one command. `log` is relative to the execution directory; null when the command was skipped. */
+export interface CommandsRunCommandResult {
+  readonly command: string;
+  readonly status: 'pass' | 'fail' | 'timed_out' | 'skipped';
+  readonly exit_code: number | null;
+  readonly log: string | null;
+  readonly tail: readonly string[];
+}
+
+export interface CommandsRunResult {
+  readonly commands: readonly CommandsRunCommandResult[];
+  /** Set when the shell could not be started. */
+  readonly infra_error: string | null;
+}
+
+/** The per-invocation context of a lifecycle handler. `commands` needs `uses.commands`. */
+export interface LifecycleCallContext extends PluginCallContext {
+  readonly commands: {
+    readonly run: (input: CommandsRunInput) => Promise<CommandsRunResult>;
+  };
+}
+
+/** Plugin API 1.5. The input is detached, deeply frozen data. */
+export type LifecycleHandler = (
+  input: LifecycleInvocationInput,
+  call: LifecycleCallContext,
+) => Promise<LifecycleDirective>;
 
 /** Static registry of plugins, keyed by manifest id. Built by the package that owns the plugins and injected. */
 export interface PluginRegistry {

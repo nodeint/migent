@@ -1,23 +1,24 @@
 import { CORRECTION_POLICY, type CorrectionLedger, flattenHistory, type GateFailure } from '@nodeint/migent-kernel';
-import { renderProviderPrompt, type TurnKind } from '@nodeint/migent-prompts';
+import { renderProviderPrompt } from '@nodeint/migent-prompts';
 import { allStageArtifacts } from '@nodeint/migent-workflow';
 
 import { buildRepairPrompt } from '../turn-steps.js';
 import { promptArtifactFiles, sessionPaths } from '../turn-types.js';
-import type { RoleState } from './role-state.js';
+import { lifecycleOf, type RoleState } from './role-state.js';
 
 /** One queued follow-up turn: the user message, the prompt to send, and the progress it persists. */
 export type QueuedTurn = {
   readonly message: string;
   readonly prompt: string;
-  readonly turnKind: TurnKind;
+  /** A core turn kind, or one a catalog entry declares. */
+  readonly turnKind: string;
   readonly keepFile: boolean;
 };
 
 type Rendering = {
   readonly message: string;
   readonly contract: 'full' | 'reminder';
-  readonly turn: QueuedTurn['turnKind'];
+  readonly turn: string;
   readonly history: RoleState['history'];
 };
 
@@ -31,6 +32,7 @@ function renderFor(state: RoleState, rendering: Rendering): string {
     ...sessionPaths(context, facts.sessionId),
     contract: hasAgent ? contract : 'full',
     turn,
+    declaredTurns: lifecycleOf(facts).turnLines,
     decisionValues: [...facts.decisionValues],
     decisionInstructions: stage?.decisionInstructions,
     ask: facts.ask,
@@ -66,4 +68,12 @@ export function repairTurn(state: RoleState, report: string, red: number): Queue
   const history = [...state.history, { role: 'user' as const, content: message }];
   const prompt = renderFor(state, { message, contract: 'reminder', turn: 'repair', history });
   return { message, turnKind: 'repair', keepFile: false, prompt };
+}
+
+/** The turn a `continue` directive queues: its prompt in the same conversation, under a declared turn kind. */
+export function directedTurn(state: RoleState, directive: { prompt: string; turnKind: string }): QueuedTurn {
+  const { prompt: message, turnKind } = directive;
+  const history = [...state.history, { role: 'user' as const, content: message }];
+  const prompt = renderFor(state, { message, contract: 'reminder', turn: turnKind, history });
+  return { message, turnKind, keepFile: false, prompt };
 }

@@ -66,6 +66,7 @@ import { asInt, executionPosition, executionResultFields, isDirectory, readJsonO
 import { savedOutcomeFields, snapshotsIncludingSave, storedFailure, textField } from './session-store-util.js';
 import { writeQuestionRequest } from './session-store-util.js';
 import { type GeneratedTitleResult, normalizeRenameTitle, writeGeneratedTitle, writeTitleRecord } from './session-title.js';
+import { publishTurnFile } from './turn-files.js';
 
 export class SessionStore extends SessionStoreResume {
   public loadOrCreate(input: LoadOrCreateInput): [AgentSessionRecord, boolean, ExecutionContext] {
@@ -188,20 +189,22 @@ export class SessionStore extends SessionStoreResume {
     return path.posix.join('turns', String(turn).padStart(TURN_PAD_WIDTH, '0'), 'verify.md');
   }
 
-  private writeTurnFile(context: ExecutionContext, file: { turn: number; name: string; text: string }): void {
+  /** One file of a turn. The caller has checked that `name` is a plain file name. */
+  public writeTurnFile(context: ExecutionContext, file: { turn: number; name: string; text: string }): void {
     const { turn, name, text } = file;
     const directory = this.turnDirectory(context, turn);
     mkdirSync(directory, { recursive: true });
     writeFileAtomic(path.join(directory, name), text);
   }
 
+  /** Copy a turn file to the stage artifacts, under the same name. */
+  public publishTurnFile(context: ExecutionContext, turn: number, name: string): void {
+    publishTurnFile(this.turnDirectory(context, turn), context, name);
+  }
+
   /** Copy the passing turn's report next to the stage artifact. */
   public publishVerifyReport(context: ExecutionContext, turn: number): void {
-    mkdirSync(context.artifactDirectory, { recursive: true });
-    copyFileSync(
-      path.join(this.turnDirectory(context, turn), 'verify.md'),
-      path.join(context.artifactDirectory, VERIFY_ARTIFACT),
-    );
+    this.publishTurnFile(context, turn, VERIFY_ARTIFACT);
   }
 
   /**

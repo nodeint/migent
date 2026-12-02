@@ -1,0 +1,56 @@
+schema_version: 8
+roles:
+  product:
+    agent:
+      model: gpt-6.2-sol
+      effort: medium
+
+  architect:
+    agent:
+      model: opus
+      effort: medium
+
+  planner:
+    agent:
+      model: opus
+      effort: medium
+
+  reviewer:
+    agent:
+      model: gpt-6.2-sol
+      effort: medium
+
+  developer:
+    agent:
+      model: sonnet
+      effort: medium
+      client:
+        type: claude-code
+        options:
+          autocompact: 200000
+
+  operator:
+    agent:
+      model: sonnet
+      effort: low
+    
+
+plugins:
+  prompt_cache_ttl:
+    policies:
+      default:
+        cache_ttl: 30m
+        margin: 60s
+        min_context_tokens: 50000
+        on_expired: ask
+      claude-opus:
+        match: { client: claude-code }
+        cache_ttl: 1h
+  autotitle:
+    enabled: true
+    agent:
+      model: haiku
+  summarizer:
+    enabled: true
+    agent:
+      model: haiku

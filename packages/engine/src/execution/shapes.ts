@@ -100,4 +100,30 @@ export const verifyInputCheck: Check = shape({
   redIfFailed: isNumber, maxVerify: isNumber,
 });
 
+export const lifecycleInputCheck: Check = shape({
+  point: oneOf('execution.starting', 'outcome.proposed'), turn: isNumber, index: isNumber, pluginState: isRecord,
+});
+
+export const lifecycleOutputCheck: Check = shape({
+  step: nullable(shape({
+    plugin: isString, kind: oneOf('directive', 'failed'), directive: nullable(isRecord), message: nullable(isString),
+    progressField: nullable(isString), invocationId: nullable(isString),
+  })),
+  last: isBoolean,
+});
+
+export const commandsInputCheck: Check = shape({
+  plugin: isString, turn: isNumber, commands: arrayOf(isString), timeout_sec: nullable(isNumber),
+  started_event: shape({ kind: isString, payload: isRecord, summary: optional(isString) }),
+  heartbeat_event: shape({ kind: isString }),
+});
+
+export const commandsOutputCheck: Check = shape({
+  infra_error: nullable(isString),
+  commands: arrayOf(shape({
+    command: isString, status: oneOf('pass', 'fail', 'timed_out', 'skipped'), exit_code: nullable(isNumber),
+    log: nullable(isString), tail: arrayOf(isString),
+  })),
+});
+
 export const verifyOutputCheck: Check = shape({ result: verifyRunResult, report: isString, reportPath: isString });

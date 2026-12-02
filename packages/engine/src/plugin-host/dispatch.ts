@@ -3,14 +3,11 @@ import path from 'node:path';
 
 import {
   PLUGIN_ACTIVATE_HOOK,
-  PLUGIN_DEFAULT_ON_ERROR,
-  PLUGIN_DEFAULT_TIMEOUT_SEC,
   PLUGIN_HOOKS,
   type PluginEventProposal,
   type PluginHandler,
   type PluginHook,
   type PluginHookInput,
-  type PluginOnError,
   type PluginRegistry,
 } from '@nodeint/migent-contracts';
 import type { ClientRegistry, StageTarget } from '@nodeint/migent-kernel';
@@ -29,7 +26,9 @@ import { declaresAgent } from './freeze.js';
 import { recordPluginFailure } from './holds.js';
 import { HostInterceptorChain, type InterceptorInvocation, recordHookInvoked, type SettledInterceptor, settleInterceptor, type StaleAt } from './interception.js';
 import { InvocationState } from './invocation.js';
+import { HostLifecycle } from './lifecycle.js';
 import { finishedExecutionInput, snapshotForPlugin } from './owner-snapshot.js';
+import { resolveOnError, resolveTimeoutSec } from './plugin-policy.js';
 import { isSafeOutputName, validateProposals } from './proposals.js';
 import type { PluginSelection, SelectedPlugin } from './selection.js';
 
@@ -53,21 +52,6 @@ const TERMINAL_EXECUTION_EVENTS: ReadonlySet<string> = new Set([
 ]);
 
 type Outcome = { readonly kind: 'ok'; readonly value: unknown } | Failure;
-
-/** The `on_error` applied to a plugin: config, manifest default, core default. Advisory is always `ignore`. */
-function resolveOnError(plugin: SelectedPlugin): PluginOnError {
-  if (plugin.manifest.advisory) return 'ignore';
-  const configured = plugin.config.on_error;
-  if (configured === 'ignore' || configured === 'stop' || configured === 'fail') return configured;
-  return plugin.manifest.defaults?.on_error ?? PLUGIN_DEFAULT_ON_ERROR;
-}
-
-/** The invocation deadline in seconds: config, then manifest default, then core default. */
-function resolveTimeoutSec(plugin: SelectedPlugin): number {
-  const configured = plugin.config.timeout_sec;
-  if (typeof configured === 'number' && configured > 0) return configured;
-  return plugin.manifest.defaults?.timeout_sec ?? PLUGIN_DEFAULT_TIMEOUT_SEC;
-}
 
 function deepFreeze<T>(value: T): T {
   if (typeof value === 'object' && value !== null) {
@@ -241,6 +225,20 @@ export class PluginHost {
   /** Settles once every selected plugin has been activated. Interceptors exist only after this. */
   public async ready(): Promise<void> {
     if (this.unsubscribe !== null) await this.chain;
+  }
+
+  /** The lifecycle host of this run: trigger gating, invocation, and directive validation (plugin API 1.5). */
+  public lifecycle(): HostLifecycle {
+    return new HostLifecycle({
+      workspace: this.workspace,
+      sessionId: this.sessionId,
+      directory: this.directory,
+      registry: this.registry,
+      plugins: () => this.plugins,
+      registrations: (id) => this.activations.get(id),
+      timeoutSec: resolveTimeoutSec,
+      sources: (plugin) => this.sourcesOf(plugin),
+    });
   }
 
   /** The interceptors the activated plugins registered, in chain order. Independent of any other run. */

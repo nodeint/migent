@@ -72,8 +72,8 @@ export class OperationRuntime<Change> {
   public async run<State, Result>(input: RunInput<State, Change, Result>): Promise<Result> {
     let { state, request } = input;
     for (;;) {
+      // The cycle applies its own changes: its last check, the decision, and the writes share no await.
       const transition = await this.cycle(input, state, request);
-      this.applier.apply(transition.changes);
       switch (transition.kind) {
         case 'end':
           return transition.result;
@@ -83,6 +83,31 @@ export class OperationRuntime<Change> {
         default:
           return assertNever(transition, 'transition');
       }
+    }
+  }
+
+  /**
+   * Runs one operation a handler asks for as a capability, such as `commands.run` inside a lifecycle handler. It
+   * takes the same policy, interception, and output checks as a cycle, applies the changes the operation proposed,
+   * and returns its output. There is no definition step: the caller keeps the transition. Denial and failure throw.
+   */
+  public async invokeNested(scope: RuntimeScope, request: OperationRequest): Promise<PlainData> {
+    const invocationId = `invocation-${(this.invocationCount += 1)}`;
+    const operation = this.requireOperation(request);
+    const decision = this.policy.evaluate(request, policyContext(scope, request));
+    if (debugEnabled()) this.sink.record({ kind: 'request', invocationId, ...request.identity });
+    const outcome = settled(operation, request.input, await this.invoke(operation, request, { decision, scope }));
+    if (debugEnabled()) this.sink.record({ kind: 'outcome', invocationId, outcome: outcome.kind });
+    switch (outcome.kind) {
+      case 'succeeded':
+        this.applier.apply(outcome.changes);
+        return outcome.output;
+      case 'denied':
+        throw new Error(`Operation ${operation.id} was denied: ${outcome.reason}`);
+      case 'failed':
+        throw new Error(`Operation ${operation.id} failed: ${outcome.error}`);
+      default:
+        return assertNever(outcome, 'operation outcome');
     }
   }
 
@@ -100,11 +125,14 @@ export class OperationRuntime<Change> {
 
     const decision = this.policy.evaluate(request, policyContext(input.scope, request));
     trace({ kind: 'policy', invocationId, verdict: decision.kind });
-    const outcome = await this.invoke(operation, request, { decision, scope: input.scope });
+    const invoked = await this.invoke(operation, request, { decision, scope: input.scope });
+    // From here to the apply nothing awaits, so no other stage's write can land between the last check and the commit.
+    const outcome = settled(operation, request.input, invoked);
     trace({ kind: 'outcome', invocationId, outcome: outcome.kind });
 
     const transition = input.definition.decide(state, request, outcome);
     authorize(input.definition, { request, outcome }, transition);
+    this.applier.apply(transition.changes);
     trace({
       kind: 'transition',
       invocationId,
@@ -136,7 +164,9 @@ export class OperationRuntime<Change> {
       case 'deny':
         return { kind: 'denied', reason: decision.reason };
       case 'allow':
-        if (!this.intercepts(operation.id)) return validateResult(operation, await operation.handle(request.input));
+        if (!this.intercepts(operation.id)) {
+          return validateResult(operation, await operation.handle(request.input));
+        }
         return this.invokeAllowed(operation, request, context.scope);
       default:
         return assertNever(decision, 'policy decision');
@@ -172,13 +202,26 @@ export class OperationRuntime<Change> {
     const result = supplied === null
       ? validateResult(operation, await operation.handle(input))
       : { kind: 'succeeded' as const, output: supplied.output, changes: [] };
-    if (result.kind !== 'succeeded' || chain?.has(operation.id, 'after') !== true) return result;
+    if (result.kind !== 'succeeded' || chain?.has(operation.id, 'after') !== true) {
+      return result;
+    }
     const passed = await chain.run({
       phase: 'after', scope, identity, value: result.output, retry, fingerprint: fingerprint(input),
       judge: (current, proposal) => judge({ operation, phase: 'after' }, current, proposal),
     });
     return { ...result, output: passed.value };
   }
+}
+
+/** Applies the operation's own last check to a succeeded result. */
+function settled<Change>(
+  operation: AnyOperation<Change>,
+  input: PlainData,
+  result: OperationOutcome<PlainData, Change>,
+): OperationOutcome<PlainData, Change> {
+  if (result.kind !== 'succeeded' || operation.settle === undefined) return result;
+  const checked = validateResult(operation, { ...result, output: operation.settle(input, result.output) });
+  return checked;
 }
 
 const oneRetry = (): RetryBudget => {

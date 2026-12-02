@@ -1,6 +1,11 @@
 import type { OperationRequest } from '../runtime/operation.js';
 import type { RoleState } from './role-state.js';
-import { AGENT_TURN, type GateInput, REPLY_GATE, type TurnInput, VERIFY_RUN, type VerifyInput } from './types.js';
+import {
+  AGENT_TURN, type GateInput, LIFECYCLE_RUN, type LifecycleInput, REPLY_GATE, type TurnInput, VERIFY_RUN,
+  type VerifyInput,
+} from './types.js';
+
+const CHAIN_STRIDE = 1000;
 
 function identity(state: RoleState, operationId: string, attempt: number): OperationRequest['identity'] {
   return { executionId: state.facts.context.executionId, operationId, attempt };
@@ -35,4 +40,16 @@ export function verifyRequest(state: RoleState): OperationRequest {
     redIfPassed: state.red, redIfFailed: state.red + 1, maxVerify: facts.maxVerify,
   };
   return { identity: identity(state, VERIFY_RUN, run), input };
+}
+
+/** One plugin of a chain. The attempt is the turn and position, so a restart keeps the invocation's identity. */
+export function lifecycleRequest(
+  state: RoleState,
+  point: LifecycleInput['point'],
+  index = 0,
+): OperationRequest {
+  const pluginState: LifecycleInput['pluginState'] = JSON.parse(JSON.stringify(state.pluginState ?? {}));
+  const input: LifecycleInput = { point, turn: state.turn, index, pluginState };
+  const attempt = (point === 'execution.starting' ? 0 : state.turn) * CHAIN_STRIDE + index;
+  return { identity: identity(state, LIFECYCLE_RUN, attempt), input };
 }

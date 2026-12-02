@@ -4,7 +4,6 @@ import { accessSync, constants as fsConstants, mkdirSync, writeFileSync } from '
 import path from 'node:path';
 
 import {
-  CancellationRequested,
   cancellationSignal,
   childStatus,
   PROGRESS_INTERVAL_SEC,
@@ -134,7 +133,8 @@ export class VerifyRunner {
       if (child.pid !== undefined) input.onStart?.(collectProcessStartInfo(child.pid, endpoint));
       return await this.runStarted(child, { command, ...step }, input);
     } catch (error) {
-      if (error instanceof CancellationRequested) await stopProcessGroup(child);
+      // Any failure while the command runs, such as a rejected heartbeat, must not leave its process behind.
+      await stopProcessGroup(child);
       throw error;
     } finally {
       input.onEnd?.();

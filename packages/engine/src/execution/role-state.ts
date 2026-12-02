@@ -1,9 +1,12 @@
 import type { CorrectionFiles, CorrectionLedger } from '@nodeint/migent-kernel';
+import type { DeclaredTurnLines } from '@nodeint/migent-prompts';
 import type { ExecutionContext } from '@nodeint/migent-session';
 import type { StageSpec } from '@nodeint/migent-workflow';
 
+import type { LifecycleHost } from '../lifecycle-host.js';
 import type { StageExtensions } from '../response-extensions.js';
 import type { OperationRequest } from '../runtime/operation.js';
+import type { VerifyFacts } from '../turn-steps.js';
 import type { Change } from './changes.js';
 import type { OutcomeData } from './outcome-data.js';
 import type { ClassificationData, GateOutput } from './types.js';
@@ -27,7 +30,17 @@ export type RoleFacts = {
   readonly verifyCommands: readonly string[];
   readonly maxVerify: number;
   readonly verifyTimeoutSec: number | null;
+  /** The lifecycle host, and which points have a plugin whose trigger key is set on this stage. */
+  readonly lifecycle?: {
+    readonly host: LifecycleHost | null;
+    readonly starting: boolean;
+    readonly proposed: boolean;
+    readonly turnLines: DeclaredTurnLines;
+  };
 };
+
+/** The first turn, held while `execution.starting` runs. */
+type FirstTurn = { readonly prompt: string; readonly keepFile: boolean; readonly newAgentId: string | null };
 
 /** A reply after its gates ran: the gate output plus whether a verify run follows. */
 export type ReplyState = GateOutput & { readonly needsVerify: boolean };
@@ -54,6 +67,12 @@ export type RoleState = {
   readonly history: readonly HistoryEntry[];
   readonly status: string;
   readonly reply: ReplyState | null;
+  /** Opaque plugin state by plugin id, mirrored to `execution.json` as `plugin_state`. */
+  readonly pluginState?: Readonly<Record<string, unknown>>;
+  /** Files plugins asked the next execution to receive, mirrored to `execution.json` as `carry`. */
+  readonly carry?: readonly { readonly label: string; readonly path: string }[];
+  /** Set until `execution.starting` has run. */
+  readonly firstTurn?: FirstTurn | null;
 };
 
 /** How one execution ended, in plain data. The entry point turns it into a `RunResult`. */
@@ -85,5 +104,19 @@ export function endExecution(
       failureDetail: state.failureDetail,
       classification: state.classification,
     },
+  };
+}
+
+/** The lifecycle facts of a role execution; without a host, no point is triggered and no kind is declared. */
+export function lifecycleOf(facts: RoleFacts): NonNullable<RoleFacts['lifecycle']> {
+  return facts.lifecycle ?? { host: null, starting: false, proposed: false, turnLines: {} };
+}
+
+/** The verify counters of the execution so far. */
+export function verifyFactsOf(state: RoleState): VerifyFacts {
+  const { facts } = state;
+  return {
+    verifyCommands: facts.verifyCommands, turn: state.turn, lastResult: state.lastResult, lastReport: state.lastReport,
+    verifyRuns: state.verifyRuns, red: state.red, maxVerify: facts.maxVerify,
   };
 }

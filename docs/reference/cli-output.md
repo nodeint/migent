@@ -1748,6 +1748,8 @@ Type: object
 | `uses.agents` | boolean | yes | | The plugin calls an agent. Its config entry then needs an `agent`. |
 | `uses.config` | string[] | yes | | Core config keys the plugin reads. |
 | `uses.title` | boolean | no | | The plugin may propose a session title (plugin API 1.4). |
+| `uses.lifecycle` | (`"execution.starting"` \| `"outcome.proposed"` \| `"stage.unattended"`)[] | no | | Lifecycle points the plugin registers a handler for (plugin API 1.5). |
+| `uses.commands` | boolean | no | | A lifecycle handler may run shell commands through `call.commands.run` (plugin API 1.5). |
 | `configSchema` | object | yes | | |
 | `defaults` | object | no | | |
 | `defaults.on_error` | [Plugin failure policy](#plugins-on-error-json) | no | | `ignore` records the failure and continues; `stop` blocks the session; `fail` ends the run with exit 1. |

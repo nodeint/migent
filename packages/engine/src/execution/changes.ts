@@ -23,5 +23,9 @@ export type Change =
   | { readonly kind: 'writeTurnDiagnostics'; readonly verdict: TurnVerdict }
   | { readonly kind: 'saveTurnVerify'; readonly turn: number; readonly report: string }
   | { readonly kind: 'publishVerifyReport'; readonly turn: number }
+  | { readonly kind: 'saveTurnFile'; readonly turn: number; readonly name: string; readonly text: string }
+  | { readonly kind: 'publishTurnFile'; readonly turn: number; readonly name: string }
   | { readonly kind: 'emit'; readonly event: string; readonly summary: string | null;
-    readonly details: Readonly<Record<string, unknown>> | null };
+    readonly details: Readonly<Record<string, unknown>> | null;
+    /** A record already validated at this time is written with it. */
+    readonly timestamp?: string };

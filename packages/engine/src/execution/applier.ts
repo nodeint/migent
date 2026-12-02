@@ -44,20 +44,35 @@ export class ExecutionApplier implements ChangeApplier<Change> {
       case 'saveExecution':
         this.commitExecution(change);
         return;
+      default:
+        this.commitOther(change);
+    }
+  }
+
+  // Turn files, diagnostics, and events.
+  private commitOther(
+    change: Exclude<Change, {
+      kind: 'recordProviderTurn' | 'setStatus' | 'appendHistory' | 'saveRecord' | 'saveProgress' | 'saveExecution';
+    }>,
+  ): void {
+    switch (change.kind) {
       case 'saveResponse':
       case 'saveTurnResponse':
       case 'saveTurnOutcome':
       case 'saveTurnVerify':
       case 'publishVerifyReport':
+      case 'saveTurnFile':
+      case 'publishTurnFile':
         this.commitTurnFile(change);
         return;
       case 'writeTurnDiagnostics':
         this.writeDiagnostics(change.verdict);
         return;
       case 'emit':
-        this.target.eventReporter.emit(
-          change.event, change.summary, change.details === null ? null : { ...change.details },
-        );
+        this.target.eventReporter.emitAt({
+          event: change.event, summary: change.summary,
+          details: change.details === null ? null : { ...change.details }, timestamp: change.timestamp,
+        });
         return;
       default:
         change satisfies never;
@@ -112,7 +127,10 @@ export class ExecutionApplier implements ChangeApplier<Change> {
 
   // The response and per-turn files, and the published verify report.
   private commitTurnFile(
-    change: Extract<Change, { kind: 'saveResponse' | 'saveTurnResponse' | 'saveTurnOutcome' | 'saveTurnVerify' | 'publishVerifyReport' }>,
+    change: Extract<Change, {
+      kind: 'saveResponse' | 'saveTurnResponse' | 'saveTurnOutcome' | 'saveTurnVerify' | 'publishVerifyReport'
+        | 'saveTurnFile' | 'publishTurnFile';
+    }>,
   ): void {
     const { store, context } = this.target;
     switch (change.kind) {
@@ -130,6 +148,12 @@ export class ExecutionApplier implements ChangeApplier<Change> {
         return;
       case 'publishVerifyReport':
         store.publishVerifyReport(context, change.turn);
+        return;
+      case 'saveTurnFile':
+        store.writeTurnFile(context, { turn: change.turn, name: change.name, text: change.text });
+        return;
+      case 'publishTurnFile':
+        store.publishTurnFile(context, change.turn, change.name);
         return;
       default:
         change satisfies never;

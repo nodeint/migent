@@ -79,20 +79,36 @@ export function appendLifecycleEvent(sessionDirectory: string, draft: EventDraft
   return record;
 }
 
+function recordedDraft(event: Record<string, unknown>): EventDraft {
+  return {
+    event: typeof event.event === 'string' ? event.event : '',
+    timestamp: typeof event.timestamp === 'string' ? event.timestamp : utcNow(),
+    executionId: typeof event.execution_id === 'string' ? event.execution_id : null,
+    stageId: typeof event.stage_id === 'string' ? event.stage_id : null,
+    summary: typeof event.summary === 'string' ? event.summary : null,
+    topLevel: event,
+    data: {},
+  };
+}
+
+/**
+ * The record `appendRecordedEvent` would write for `event`, with the envelope values it would receive:
+ * `v`, `data`, and the session sequence, `ahead` records from now. It writes nothing.
+ */
+export function previewRecordedEvent(
+  sessionDirectory: string,
+  event: Record<string, unknown>,
+  ahead: number,
+): Record<string, unknown> {
+  return eventRecord(nextEventSequence(sessionDirectory) + ahead, recordedDraft(event));
+}
+
 /** Internal to the event log. Keep the caller's top-level keys. Stream events go to that execution's stream.jsonl. */
 export function appendRecordedEvent(sessionDirectory: string, event: Record<string, unknown>): Record<string, unknown> {
   const name = typeof event.event === 'string' ? event.event : '';
   const executionId = typeof event.execution_id === 'string' ? event.execution_id : null;
   assertSessionLockHeld(sessionDirectory);
-  const record = eventRecord(assignEventSequence(sessionDirectory), {
-    event: name,
-    timestamp: typeof event.timestamp === 'string' ? event.timestamp : utcNow(),
-    executionId,
-    stageId: typeof event.stage_id === 'string' ? event.stage_id : null,
-    summary: typeof event.summary === 'string' ? event.summary : null,
-    topLevel: event,
-    data: {},
-  });
+  const record = eventRecord(assignEventSequence(sessionDirectory), recordedDraft(event));
   const destination =
     executionId && eventKindTraits(name).stream
       ? path.join(sessionDirectory, EXECUTIONS_DIRNAME, executionId, 'stream.jsonl')

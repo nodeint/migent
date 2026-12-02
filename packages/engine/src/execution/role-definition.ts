@@ -5,18 +5,21 @@ import {
 
 import type { Definition, Edge, OperationOutcome, OperationRequest } from '../runtime/operation.js';
 import type { PlainData } from '../runtime/plain-data.js';
-import { finalFields, outcomeFields, type VerifyFacts, verifyFields } from '../turn-steps.js';
+import { finalFields, outcomeFields, verifyFields } from '../turn-steps.js';
 import type { Change } from './changes.js';
 import type { OutcomeData } from './outcome-data.js';
 import { revive } from './plain.js';
-import { correctionTurn, type QueuedTurn, repairTurn } from './role-prompts.js';
-import { turnRequest, verifyRequest } from './role-requests.js';
+import { afterLifecycle } from './role-lifecycle.js';
+import { correctionTurn, repairTurn } from './role-prompts.js';
+import { failStage, queueTurn } from './role-queue.js';
+import { lifecycleRequest, verifyRequest } from './role-requests.js';
 import {
-  endExecution, type ExecutionEnd, type ReplyState, type RoleState, type RoleTransition,
+  endExecution, type ExecutionEnd, lifecycleOf, type ReplyState, type RoleState, type RoleTransition, verifyFactsOf,
 } from './role-state.js';
 import { persistTurn, turnDiagnostics, turnEvents } from './role-turn.js';
 import {
-  AGENT_TURN, type GateFailureData, type GateOutput, REPLY_GATE, type TurnOutput, VERIFY_RUN, type VerifyOutput,
+  AGENT_TURN, type GateFailureData, type GateOutput, LIFECYCLE_RUN, type LifecycleInput, type LifecycleOutput,
+  REPLY_GATE, type TurnOutput, VERIFY_RUN, type VerifyOutput,
 } from './types.js';
 
 const ROLE_EDGES: readonly Edge[] = [
@@ -26,6 +29,12 @@ const ROLE_EDGES: readonly Edge[] = [
   { from: REPLY_GATE, outcome: 'succeeded', to: { kind: 'next', operationId: AGENT_TURN } },
   { from: REPLY_GATE, outcome: 'succeeded', to: { kind: 'next', operationId: VERIFY_RUN } },
   { from: REPLY_GATE, outcome: 'succeeded', to: { kind: 'end' } },
+  { from: AGENT_TURN, outcome: 'succeeded', to: { kind: 'next', operationId: LIFECYCLE_RUN } },
+  { from: REPLY_GATE, outcome: 'succeeded', to: { kind: 'next', operationId: LIFECYCLE_RUN } },
+  { from: LIFECYCLE_RUN, outcome: 'succeeded', to: { kind: 'next', operationId: AGENT_TURN } },
+  { from: LIFECYCLE_RUN, outcome: 'succeeded', to: { kind: 'next', operationId: LIFECYCLE_RUN } },
+  { from: VERIFY_RUN, outcome: 'succeeded', to: { kind: 'next', operationId: LIFECYCLE_RUN } },
+  { from: LIFECYCLE_RUN, outcome: 'succeeded', to: { kind: 'end' } },
   { from: VERIFY_RUN, outcome: 'succeeded', to: { kind: 'next', operationId: AGENT_TURN } },
   { from: VERIFY_RUN, outcome: 'succeeded', to: { kind: 'end' } },
 ];
@@ -46,7 +55,7 @@ function decideRole(
   const { operationId } = request.identity;
   switch (outcome.kind) {
     case 'succeeded':
-      return decideSucceeded(state, operationId, outcome);
+      return decideSucceeded(state, request, outcome);
     // No edge leaves an operation on these, so the runtime rejects a transition after them.
     case 'denied':
       throw new Error(`Operation ${operationId} was denied: ${outcome.reason}`);
@@ -63,18 +72,23 @@ function assertNever(value: never): never {
 
 function decideSucceeded(
   state: RoleState,
-  operationId: string,
+  request: OperationRequest,
   outcome: Extract<OperationOutcome<PlainData, Change>, { kind: 'succeeded' }>,
 ): RoleTransition {
-  switch (operationId) {
+  switch (request.identity.operationId) {
     case AGENT_TURN:
       return afterTurn(state, revive<TurnOutput>(outcome.output), outcome.changes);
     case REPLY_GATE:
       return afterGate(state, { gate: revive<GateOutput>(outcome.output), pending: null, handled: [] });
     case VERIFY_RUN:
       return afterVerify(state, revive<VerifyOutput>(outcome.output), outcome.changes);
+    case LIFECYCLE_RUN:
+      return afterLifecycle(
+        state, { input: revive<LifecycleInput>(request.input), ...revive<LifecycleOutput>(outcome.output) },
+        outcome.changes,
+      );
     default:
-      throw new Error(`Role execution has no operation ${operationId}.`);
+      throw new Error(`Role execution has no operation ${request.identity.operationId}.`);
   }
 }
 
@@ -129,38 +143,8 @@ function toFailure(data: GateFailureData): GateFailure {
   return { kind: data.kind, errorKind: data.errorKind, detail: data.detail };
 }
 
-function verifyFactsOf(state: RoleState): VerifyFacts {
-  const { facts } = state;
-  return {
-    verifyCommands: facts.verifyCommands, turn: state.turn, lastResult: state.lastResult, lastReport: state.lastReport,
-    verifyRuns: state.verifyRuns, red: state.red, maxVerify: facts.maxVerify,
-  };
-}
-
 function failureOf(state: RoleState): { failureReason: string; classification: FailureClassification | null } {
   return { failureReason: state.failureReason, classification: state.classification };
-}
-
-function queueTurn(
-  state: RoleState,
-  queued: QueuedTurn,
-  pre: { readonly changes: readonly Change[]; readonly corrections: RoleState['corrections'] },
-): RoleTransition {
-  const { corrections } = pre;
-  const changes: Change[] = [
-    ...pre.changes,
-    { kind: 'appendHistory', role: 'user', content: queued.message },
-    { kind: 'saveRecord' },
-    { kind: 'saveProgress', fields: { turn_kind: queued.turnKind, pending_turn: state.turn + 1 } },
-  ];
-  const next: RoleState = {
-    ...state, turn: state.turn + 1, corrections, reply: null, currentAgentId: state.recordAgentId,
-    history: [...state.history, { role: 'user', content: queued.message }],
-  };
-  return {
-    kind: 'next', changes, state: next,
-    request: turnRequest(next, { prompt: queued.prompt, keepFile: queued.keepFile, newAgentId: null }),
-  };
 }
 
 // A gate failure queues a correction or fails the stage; a fresh turn also stops when no verify follows.
@@ -238,20 +222,15 @@ function saveFinished(state: RoleState, reply: Reply, extra: Record<string, unkn
   }];
 }
 
-// Marks the stage failed with the given error and saves the execution.
-function failStage(error: string, extra: Record<string, unknown>): Change[] {
-  return [
-    { kind: 'setStatus', status: 'failed' },
-    { kind: 'saveRecord' },
-    { kind: 'saveExecution', status: 'failed', error, extra },
-  ];
-}
-
 // Ends the execution on an error, no complete outcome, or nothing to verify; otherwise a verify run follows.
 function afterGateProceed(state: RoleState, reply: Reply, changes: Change[]): RoleTransition {
-  const verifying = reply.invokeError === null && reply.outcome?.status === 'complete'
-    && state.facts.verifyCommands.length > 0;
-  if (verifying) return { kind: 'next', request: verifyRequest(state), state, changes };
+  const complete = reply.invokeError === null && reply.outcome?.status === 'complete';
+  if (complete && state.facts.verifyCommands.length > 0) {
+    return { kind: 'next', request: verifyRequest(state), state, changes };
+  }
+  if (complete && lifecycleOf(state.facts).proposed) {
+    return { kind: 'next', request: lifecycleRequest(state, 'outcome.proposed'), state, changes };
+  }
   const finished = reply.invokeError === null && reply.outcome !== null ? 'completed' : 'failed';
   const ended = outcomeFields(verifyFactsOf(state), failureOf(state));
   const done: RoleState = { ...state, status: finished, failureReason: ended.failureReason };
@@ -289,8 +268,15 @@ function verifyPassed(
   changes: Change[],
 ): RoleTransition {
   const { outcome, report } = passed;
+  changes.push({
+    kind: 'emit', event: 'verify.passed', summary: 'all commands passed', details: { turn: state.turn, report },
+  });
+  // A plugin triggered at outcome.proposed still decides before the stage completes.
+  if (lifecycleOf(state.facts).proposed) {
+    changes.push({ kind: 'publishVerifyReport', turn: state.turn });
+    return { kind: 'next', request: lifecycleRequest(state, 'outcome.proposed'), state, changes };
+  }
   changes.push(
-    { kind: 'emit', event: 'verify.passed', summary: 'all commands passed', details: { turn: state.turn, report } },
     { kind: 'setStatus', status: 'completed' },
     { kind: 'saveRecord' },
     {

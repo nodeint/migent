@@ -14,9 +14,11 @@ import {
   LEGACY_RESPONSE_PROTOCOL,
 } from '@nodeint/migent-prompts';
 import { type ExecutionContext, SessionStore, stringOptions } from '@nodeint/migent-session';
+import { isRecord } from '@nodeint/migent-workflow';
 
 import { bindTarget } from './agent-invocation.js';
 import { runRoleExecution } from './execution/run-role.js';
+import type { LifecycleHost } from './lifecycle-host.js';
 import { EMPTY_PLUGIN_REGISTRY } from './plugin-host/freeze.js';
 import { ProviderEventReporter } from './provider-events.js';
 import { stageExtensions } from './response-extensions.js';
@@ -74,6 +76,8 @@ export class AgentToolRunner {
   public pluginRegistry: PluginRegistry = EMPTY_PLUGIN_REGISTRY;
   /** Interceptors of the plugins active in the current run. Set by the run that owns the session lock. */
   public interceptors: InterceptorChain | undefined;
+  /** The lifecycle host of the current run (plugin API 1.5). Set by the run that owns the session lock. */
+  public lifecycle: LifecycleHost | undefined;
   public readonly executor: CommandExecutor;
   public readonly verifyRunner: VerifyRunner;
   public itemProgress = false;
@@ -171,6 +175,8 @@ export class AgentToolRunner {
       currentSession: null,
       corrections: readCorrectionLedger(metadata),
       protocol,
+      pluginState: isRecord(metadata.plugin_state) ? metadata.plugin_state : {},
+      startingDone: metadata.lifecycle_starting === 'done',
     };
     return this.continueFromHistory(common, { metadata, sessionId, executionId, stamped, facts });
   }
@@ -192,8 +198,9 @@ export class AgentToolRunner {
         throw new ConfigurationError(`Execution ${executionId} has no prompt to resume.`);
       }
       const { agentId } = record;
+      const declared = this.lifecycle?.turnLines() ?? {};
       const resumed = resumePendingPrompt(
-        { store, context, record, metadata, sessionId, stage, protocol, stamped },
+        { store, context, record, metadata, sessionId, stage, protocol, stamped, declared },
         { executionId, assistants, last: last.content },
       );
       return this.driveTurns({
@@ -277,6 +284,7 @@ export class AgentToolRunner {
   private driveTurns(state: TurnDrive): Promise<RunResult> {
     return runRoleExecution(state, { runTurn: (args) => this.runTurn(args), verifyRunner: this.verifyRunner,
       ...(this.interceptors === undefined ? {} : { interceptors: this.interceptors }),
+      ...(this.lifecycle === undefined ? {} : { lifecycle: this.lifecycle }),
     });
   }
 

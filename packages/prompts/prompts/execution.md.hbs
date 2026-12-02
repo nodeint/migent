@@ -9,4 +9,5 @@
 - Artifacts: `{{artifactDirectory}}`{{else}}{{#if supportingDirectory}}
 - Artifacts: `{{artifactDirectory}}` (put any supporting files you choose to create here and reference them in your response; none are required, and they are not stage outputs){{/if}}{{/if}}{{#if previousArtifactDirectory}}
 - Previous artifacts: `{{previousArtifactDirectory}}` (continue from these if present){{/if}}{{#if previousVerifyReport}}
-- Previous verify report: `{{previousVerifyReport}}`{{/if}}{{/if}}
+- Previous verify report: `{{previousVerifyReport}}`{{/if}}{{#each carried}}
+- {{label}}: `{{path}}`{{/each}}{{/if}}

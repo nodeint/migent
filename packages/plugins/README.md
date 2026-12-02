@@ -48,6 +48,11 @@ First-party Migent plugins and their static registry. Internal; no stable public
   The parser and the draft collector call it for every catalog entry, whatever the enablement, so every load path
   runs it. `diagnostics: rules` replaces the generic `Missing or invalid` issues for the entry's keys with its
   problems. Freeze read-back runs an entry's `rules` only when the recorded extension version equals the current one.
+- A plugin that declares `uses.lifecycle` registers at most one handler per point with `call.lifecycle.on` at
+  activation, and may run shell commands inside a handler with `call.commands.run` when it declares `uses.commands`
+  (plugin API 1.5). A handler returns a directive (`proceed`, `continue`, or `fail`); the core validates it against the
+  catalog entry's declared events, reasons, files, progress field, and turn kinds. A triggered point that cannot run
+  fails the stage and never holds the session. See [Architecture](../../docs/architecture.md).
 - A plugin may declare a pure `validate(input)` (plugin API 1.1). `migent doctor`, session creation, and role creation
   call it for every enabled plugin and refuse the problems it returns.
 - A plugin may declare a pure `responseContract(input)` (plugin API 1.2) that returns `{ required, instructions }` or

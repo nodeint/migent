@@ -36,6 +36,20 @@ function sameData(a: unknown, b: unknown): boolean {
 const RESPONSE_CONTRACT_MINOR = 2;
 /** The plugin API minor that introduced `uses.title` and the `title` proposal. */
 const TITLE_MINOR = 4;
+/** The plugin API minor that introduced `uses.lifecycle` and `uses.commands`. */
+const LIFECYCLE_MINOR = 5;
+
+/** A `uses` member needs the plugin API minor that introduced it. */
+function assertUsesApi(plugin: Plugin): void {
+  const { id, apiVersion, uses } = plugin.manifest;
+  const declares = `declares ${apiVersion.major}.${apiVersion.minor}`;
+  if (uses.title === true && apiVersion.minor < TITLE_MINOR) {
+    throw new Error(`Plugin "${id}" declares uses.title and needs plugin API 1.4 or later; it ${declares}.`);
+  }
+  if ((uses.lifecycle !== undefined || uses.commands !== undefined) && apiVersion.minor < LIFECYCLE_MINOR) {
+    throw new Error(`Plugin "${id}" declares uses.lifecycle or uses.commands and needs plugin API 1.5 or later; it ${declares}.`);
+  }
+}
 
 /** The response entry and `responseContract` go together, and the member needs plugin API 1.2. */
 function assertResponseContract(plugin: Plugin, entry: ExtensionCatalog[number] | undefined): void {
@@ -73,9 +87,7 @@ export function createPluginRegistry(
       );
     }
     assertResponseContract(plugin, entry);
-    if (plugin.manifest.uses.title === true && apiVersion.minor < TITLE_MINOR) {
-      throw new Error(`Plugin "${plugin.manifest.id}" declares uses.title and needs plugin API 1.4 or later; it declares ${apiVersion.major}.${apiVersion.minor}.`);
-    }
+    assertUsesApi(plugin);
     if (byId.has(plugin.manifest.id)) throw new Error(`Plugin "${plugin.manifest.id}" is registered twice.`);
     byId.set(plugin.manifest.id, plugin);
   }

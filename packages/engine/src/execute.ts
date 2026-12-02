@@ -129,13 +129,15 @@ async function runWithHooks(
 ): Promise<ExecuteResult> {
   const { host, runner } = scope;
   if (started) host.fireSessionStarted();
-  const previous = runner.interceptors;
+  const previous = { interceptors: runner.interceptors, lifecycle: runner.lifecycle };
   runner.interceptors = host.interceptors();
+  runner.lifecycle = host.lifecycle();
   let result: ExecuteResult;
   try {
     result = await schedule();
   } finally {
-    runner.interceptors = previous;
+    runner.interceptors = previous.interceptors;
+    runner.lifecycle = previous.lifecycle;
   }
   await host.finish({ fireStopped: true });
   return result;

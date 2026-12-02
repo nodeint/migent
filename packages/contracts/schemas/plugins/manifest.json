@@ -143,6 +143,21 @@
         "title": {
           "type": "boolean",
           "description": "The plugin may propose a session title (plugin API 1.4)."
+        },
+        "lifecycle": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "execution.starting",
+              "outcome.proposed",
+              "stage.unattended"
+            ]
+          },
+          "description": "Lifecycle points the plugin registers a handler for (plugin API 1.5)."
+        },
+        "commands": {
+          "type": "boolean",
+          "description": "A lifecycle handler may run shell commands through `call.commands.run` (plugin API 1.5)."
         }
       },
       "title": "Plugin uses",

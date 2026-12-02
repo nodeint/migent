@@ -1,4 +1,6 @@
 import {
+  type LifecycleHandler,
+  type LifecyclePoint,
   type PluginActivationContext,
   type PluginCallContext,
   PluginContextClosed,
@@ -21,9 +23,13 @@ import type { InvocationState } from './invocation.js';
 export interface PluginRegistrations {
   readonly events: Map<PluginHook, PluginHandler[]>;
   readonly interceptors: { readonly target: string; readonly interceptor: PluginInterceptor }[];
+  /** At most one handler per lifecycle point (plugin API 1.5). */
+  readonly lifecycle: Map<LifecyclePoint, LifecycleHandler>;
 }
 
-export const emptyRegistrations = (): PluginRegistrations => ({ events: new Map(), interceptors: [] });
+export const emptyRegistrations = (): PluginRegistrations => ({
+  events: new Map(), interceptors: [], lifecycle: new Map(),
+});
 
 
 interface ContextSources {
@@ -187,6 +193,18 @@ export function buildActivationContext(
           refuse(`Plugin "${manifest.id}" did not declare event "${kind}" in uses.events.`);
         }
         registrations.events.set(kind, [...(registrations.events.get(kind) ?? []), handler]);
+      },
+    }),
+    lifecycle: Object.freeze({
+      on: (point: LifecyclePoint, handler: LifecycleHandler): void => {
+        if (!invocation.open) throw new PluginContextClosed('lifecycle.on');
+        if (manifest.uses.lifecycle?.includes(point) !== true) {
+          refuse(`Plugin "${manifest.id}" did not declare lifecycle point "${point}" in uses.lifecycle.`);
+        }
+        if (registrations.lifecycle.has(point)) {
+          refuse(`Plugin "${manifest.id}" registered a second handler for lifecycle point "${point}".`);
+        }
+        registrations.lifecycle.set(point, handler);
       },
     }),
   });

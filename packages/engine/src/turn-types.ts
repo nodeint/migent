@@ -114,6 +114,10 @@ export interface TurnDrive {
   corrections: CorrectionLedger;
   /** Response protocol the execution runs under. */
   protocol: number;
+  /** Opaque plugin state by plugin id, restored from `execution.json` when an execution resumes. */
+  pluginState?: Record<string, unknown>;
+  /** True once the `execution.starting` chain has committed, so a reopened execution does not run it again. */
+  startingDone?: boolean;
   /** The first turn must not delete the file a resumed correction asks the agent to repair. */
   keepFile?: boolean;
 }

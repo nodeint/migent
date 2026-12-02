@@ -11,7 +11,9 @@ import {
   ruleForTurn,
   StageOutcome,
 } from '@nodeint/migent-kernel';
-import { LEGACY_RESPONSE_PROTOCOL, renderProtocolUpdate, renderProviderPrompt } from '@nodeint/migent-prompts';
+import {
+  type DeclaredTurnLines, LEGACY_RESPONSE_PROTOCOL, renderProtocolUpdate, renderProviderPrompt,
+} from '@nodeint/migent-prompts';
 import { AgentSessionRecord, type ExecutionContext, type SessionStore } from '@nodeint/migent-session';
 import { isRecord, type StageSpec } from '@nodeint/migent-workflow';
 
@@ -52,6 +54,8 @@ type PendingPromptRun = {
   stage: StageSpec | null;
   protocol: number;
   stamped: number;
+  /** Closing lines of the turn kinds catalog entries declare. */
+  declared?: DeclaredTurnLines;
 };
 
 // Rebuilds the prompt of a reopened execution whose last message is the unanswered user prompt.
@@ -98,6 +102,8 @@ function savedFirstPrompt(run: PendingPromptRun, executionId: string): string {
 // Renders a later pending turn: the last message, or the flattened history without an agent id.
 function renderedPendingPrompt(run: PendingPromptRun, last: string): { currentPrompt: string; keepFile: boolean } {
   const { context, record, metadata, sessionId, stage, protocol, stamped } = run;
+  const declared = run.declared ?? {};
+  const turn = storedTurn(metadata, declared);
   const { agentId } = record;
   const { decisionValues, ask, artifactFiles, artifactName } = stageFacts(stage);
   const pendingCorrection = ruleForTurn(storedTurn(metadata));
@@ -107,7 +113,7 @@ function renderedPendingPrompt(run: PendingPromptRun, last: string): { currentPr
   const contract = agentId && stamped >= LEGACY_RESPONSE_PROTOCOL
     ? (pendingCorrection?.contract ?? 'reminder') : 'full';
   const currentPrompt = renderProviderPrompt(base, {
-    ...sessionPaths(context, sessionId), contract, turn: storedTurn(metadata), decisionValues,
+    ...sessionPaths(context, sessionId), contract, turn, declaredTurns: declared, decisionValues,
     decisionInstructions: stage?.decisionInstructions, ask, protocol,
     responseExtensions: sessionId === null
       ? [] : stageExtensions(context, run.store.stageId(context), protocol).prompts,

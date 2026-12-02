@@ -35,14 +35,27 @@ export const CURRENT_RESPONSE_PROTOCOL = 4;
 /** Oldest response protocol still understood. */
 export const LEGACY_RESPONSE_PROTOCOL = 2;
 
-function directive(turn: TurnKind | null, hasTask: boolean, handoff: boolean): string {
+/** Closing lines of a turn kind a plugin declares, for the plain and the handoff-file contracts. */
+export type DeclaredTurnLines = Readonly<Record<string, { readonly plain: string; readonly handoff: string }>>;
+
+function isCoreTurn(turn: string): turn is TurnKind {
+  return Object.hasOwn(TURN_DIRECTIVES, turn);
+}
+
+function directive(
+  turn: string | null,
+  options: { hasTask: boolean; handoff: boolean; declared: DeclaredTurnLines | undefined },
+): string {
+  const { hasTask, handoff, declared } = options;
+  const custom = turn === null || isCoreTurn(turn) ? undefined : declared?.[turn];
+  if (custom !== undefined) return handoff ? custom.handoff : custom.plain;
   if (handoff && turn === 'output_correction') return 'Write the missing files, then rewrite the handoff file.';
   if (handoff && turn === 'repair') return 'Fix the verify failure above, then rewrite the handoff file.';
   if (turn === 'start' || turn === 'continue') {
     const text = TURN_DIRECTIVES[turn];
     return hasTask ? `Read the task, then ${text}` : text[0].toUpperCase() + text.slice(1);
   }
-  return turn === null ? 'Carry out the request above.' : TURN_DIRECTIVES[turn];
+  return turn === null || !isCoreTurn(turn) ? 'Carry out the request above.' : TURN_DIRECTIVES[turn];
 }
 
 /** One response extension as the prompt describes it. */
@@ -55,7 +68,11 @@ export interface ResponseExtensionPrompt {
 
 export interface ProviderPromptOptions {
   contract?: ContractMode;
-  turn?: TurnKind | null;
+  /** A core turn kind, or a kind a plugin declares (then `declaredTurns` carries its closing lines). */
+  turn?: string | null;
+  declaredTurns?: DeclaredTurnLines;
+  /** Plugin-carried files of the previous execution, listed in the Execution block. */
+  carried?: readonly { readonly label: string; readonly path: string }[];
   decisionValues?: readonly string[];
   decisionInstructions?: Readonly<Record<string, string>>;
   ask?: AskTarget | null;
@@ -146,7 +163,10 @@ interface DoTextInput {
 function doText(input: DoTextInput): string {
   const { options, mode, handoff, statusLabel, decisions, extensions, artifactName, taskFile } = input;
   const doLines: string[] = [];
-  if (mode !== null) doLines.push(directive(options.turn ?? null, taskFile !== null, handoff));
+  if (mode !== null) {
+    const declared = options.declaredTurns;
+    doLines.push(directive(options.turn ?? null, { hasTask: taskFile !== null, handoff, declared }));
+  }
   doLines.push(...artifactLines(options.artifactFiles ?? [], artifactName));
   if (mode === 'reminder') doLines.push(reminderLine(handoff, statusLabel, { decisions, extensions }));
   return doLines.join('\n');
@@ -165,6 +185,7 @@ function previousDirectory(options: ProviderPromptOptions, artifactName: string 
 /** Per-execution file locations, defaulted for the template. */
 function envelopePaths(options: ProviderPromptOptions) {
   return {
+    carried: [...options.carried ?? []],
     handoffFile: options.handoffFile ?? '',
     questionFile: options.questionFile ?? '',
     artifactDirectory: options.artifactDirectory ?? '',
@@ -179,6 +200,14 @@ function envelopeExtensions(options: ProviderPromptOptions, handoffContract: boo
 
 function templateExtensions(extensions: readonly ResponseExtensionPrompt[]) {
   return extensions.map((item) => ({ ...item, marker: item.required ? 'required' : 'optional' }));
+}
+
+/** The Execution block appears when any of its lines does. */
+function hasExecutionBlock(
+  options: ProviderPromptOptions,
+  lines: { listed: readonly boolean[]; previousVerifyReport: string | null },
+): boolean {
+  return lines.listed.some(Boolean) || lines.previousVerifyReport !== null || (options.carried ?? []).length > 0;
 }
 
 function envelope(options: ProviderPromptOptions) {
@@ -211,9 +240,10 @@ function envelope(options: ProviderPromptOptions) {
     previousArtifactDirectory,
     previousVerifyReport,
     taskFile,
-    hasExecution: taskFile !== null || canAsk || handoffContract || artifactName !== null
-      || supportingDirectory
-      || previousVerifyReport !== null,
+    hasExecution: hasExecutionBlock(options, {
+      listed: [taskFile !== null, canAsk, handoffContract, artifactName !== null, supportingDirectory],
+      previousVerifyReport,
+    }),
     doText: doText({ options, mode, handoff, statusLabel, decisions, extensions, artifactName, taskFile }),
   };
 }

@@ -71,6 +71,17 @@ export class ProviderEventReporter {
   }
 
   public emit(event: string, summary?: string | null, details?: Record<string, unknown> | null): void {
+    this.emitAt({ event, summary, details });
+  }
+
+  /** Writes the exact record a caller validated: `timestamp` defaults to now. */
+  public emitAt(input: {
+    event: string;
+    summary?: string | null;
+    details?: Record<string, unknown> | null;
+    timestamp?: string;
+  }): void {
+    const { event, summary, details, timestamp } = input;
     const providerEvent = new ProviderEvent({
       event,
       client: this.client,
@@ -79,6 +90,7 @@ export class ProviderEventReporter {
       stageId: this.store.stageId(this.context),
       summary: summary ?? null,
       details: details ?? {},
+      ...(timestamp === undefined ? {} : { timestamp }),
     });
     this.store.recordProviderEvent(this.context, providerEvent.toJson());
     if (!reportsOnStderr(event, this.itemProgress)) return;

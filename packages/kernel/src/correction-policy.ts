@@ -138,6 +138,6 @@ export function readCorrectionLedger(metadata: Record<string, unknown>): Correct
 }
 
 /** The rule whose correction message carries this turn kind, or null for any other turn. */
-export function ruleForTurn(turn: TurnKind | null): CorrectionRule | null {
+export function ruleForTurn(turn: string | null): CorrectionRule | null {
   return Object.values(CORRECTION_POLICY).find((rule) => rule.turnKind === turn) ?? null;
 }

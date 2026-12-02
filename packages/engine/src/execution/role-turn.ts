@@ -1,7 +1,7 @@
 import { truncateText } from '@nodeint/migent-kernel';
 
 import type { Change } from './changes.js';
-import type { RoleState } from './role-state.js';
+import { lifecycleOf, type RoleState } from './role-state.js';
 import type { GateOutput, TurnOutput, TurnVerdict } from './types.js';
 
 /** Turn completed, failed, quota, and exit anomaly events, read before persisting resets the classification. */
@@ -53,7 +53,7 @@ export type PersistedTurn = {
 // Status, conversation history, saved response, and the verify turn outcome.
 export function persistTurn(state: RoleState, turn: TurnOutput, gate: GateOutput): PersistedTurn {
   const { verifyCommands } = state.facts;
-  const needsVerify = verifyCommands.length > 0 && gate.invokeError === null && gate.outcome?.status === 'complete';
+  const needsVerify = (verifyCommands.length > 0 || lifecycleOf(state.facts).proposed) && gate.invokeError === null && gate.outcome?.status === 'complete';
   const finishedStatus = gate.invokeError === null && gate.gateFailure === null ? 'completed' : 'failed';
   const status = needsVerify ? 'running' : finishedStatus;
   // Only a real model reply belongs in the conversation. Error text, and the reply of a
@@ -74,7 +74,7 @@ export function persistTurn(state: RoleState, turn: TurnOutput, gate: GateOutput
 
 // The saved response and, under verify, the per-turn response and outcome.
 function turnFiles(state: RoleState, gate: GateOutput, modelResponded: boolean): Change[] {
-  const verifying = state.facts.verifyCommands.length > 0;
+  const verifying = state.facts.verifyCommands.length > 0 || lifecycleOf(state.facts).proposed;
   const changes: Change[] = [];
   if (modelResponded) {
     changes.push({ kind: 'saveResponse', text: gate.responseText });

@@ -47,6 +47,8 @@ export type Operation<Input extends PlainData, Output extends PlainData, Change>
    * is re-run once when the fingerprint moved while it ran. Absent means no operation evidence.
    */
   evidence?(input: Input): PlainData;
+  /** The operation's last word on a result, after every interceptor has run and before anything is committed. */
+  settle?(input: Input, output: Output): Output;
   acceptsInput(input: PlainData): input is Input;
   producesOutput(output: PlainData): output is Output;
   handle(input: Input): Promise<HandlerResult<Output, Change>>;

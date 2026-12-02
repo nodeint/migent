@@ -46,6 +46,7 @@ export {
   eventRecord,
   executionIdsStartedInLog,
   parseExecutionId,
+  previewRecordedEvent,
   readParsedEvents,
 } from './session-events.js';
 export { reservedExecutionOrders } from './session-events.js';
