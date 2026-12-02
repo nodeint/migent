@@ -30,11 +30,11 @@
 | 4 | `revisions_exhausted` | Workflow run (`session run`, `session continue`) | when a route would exceed max_revisions. The session stays active. |
 | 4 | `revisions_exhausted` | Workflow run with `--once` or `--stage` | when a route would exceed max_revisions. The session stays active. |
 | 5 | `dispatch_limit` | Workflow run (`session run`, `session continue`) | when --max-dispatches is spent. The session stays active. |
-| 6 | `verify_exhausted` | Workflow run (`session run`, `session continue`) | when verify fails max_verify times. The session stays active. |
-| 6 | `verify_exhausted` | Workflow run with `--once` or `--stage` | when verify fails max_verify times. The session stays active. |
-| 6 | `verify_exhausted` | Role run (`session run --role`) | when a cancelled role session reopened more than one execution and one exhausted verify. |
-| 7 | `verify_failed` | Workflow run (`session run`, `session continue`) | when a stage with no role fails verify. The session stays active. |
-| 7 | `verify_failed` | Workflow run with `--once` or `--stage` | when a stage with no role fails verify. The session stays active. |
+| 6 | `verify_exhausted` | Workflow run (`session run`, `session continue`) | when a stage fails with a reason held for its conversation, such as verify exhausted. The session stays active. |
+| 6 | `verify_exhausted` | Workflow run with `--once` or `--stage` | when a stage fails with a reason held for its conversation, such as verify exhausted. The session stays active. |
+| 6 | `verify_exhausted` | Role run (`session run --role`) | when a cancelled role session reopened more than one execution and one failed with a reason held for its conversation. |
+| 7 | `verify_failed` | Workflow run (`session run`, `session continue`) | when a stage with no role fails with a reason held for rerun, such as a failed verify. The session stays active. |
+| 7 | `verify_failed` | Workflow run with `--once` or `--stage` | when a stage with no role fails with a reason held for rerun, such as a failed verify. The session stays active. |
 | 8 | `quota` | Workflow run (`session run`, `session continue`) | when --once or --stage hits a client quota. The session stays active. |
 | 8 | `quota` | Workflow run with `--once` or `--stage` | when --once or --stage hits a client quota. |
 | 9 | `question` | Workflow run (`session run`, `session continue`) | when waiting for a reply to a question. |

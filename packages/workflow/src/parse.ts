@@ -4,7 +4,7 @@ import type { ExtensionCatalog } from '@nodeint/migent-contracts';
 import { PLUGIN_EXTENSIONS } from '@nodeint/migent-contracts';
 
 import { buildArtifactsV7, outputOfArtifact, parseCompletion, parseTopLevelOutputs, validateVerifyPaths } from './artifacts.js';
-import { catalogRuleProblems, reservedArtifactNames, reservedProducesProblem, strictRuleView } from './catalog-rules.js';
+import { catalogRuleProblems, reservedArtifactNames, reservedProducesProblem, strictRuleView, unattendedTriggers } from './catalog-rules.js';
 import { SCHEMA_V2, SCHEMA_V3, SCHEMA_V4_DOWNSTREAM, SCHEMA_V5, SCHEMA_V7_ARTIFACTS } from './constants.js';
 import { stageErrorPath, UNKNOWN_KEYS_ERROR_SCHEMA_VERSION, unknownWorkflowKeys, workflowErrorPath, workflowRuleCode } from './diagnostics.js';
 import { ConfigurationError } from './errors.js';
@@ -272,14 +272,17 @@ interface StageCommonFields {
   readonly runWhen: StageSpec['runWhen'];
 }
 
-/** Parses a role-less stage, which schema_version 2+ allows only when it declares `verify`. */
+/**
+ * Parses a role-less stage, which schema_version 2+ allows only when it declares `verify` or sets exactly one
+ * unattended trigger of the catalog.
+ */
 function parseVerifyStage(
   item: Record<string, unknown>,
   common: StageCommonFields,
-  version2: boolean,
+  allowed: boolean,
 ): StageSpec {
   const { stageId, description, dependsOn, verify, runWhen } = common;
-  if (!version2 || verify.length === 0) {
+  if (!allowed) {
     throw new ConfigurationError(`stages.${stageId}.role is required.`);
   }
   rejectRoleOnlyKeys(item, stageId);
@@ -406,7 +409,7 @@ function parseStageItem(
   };
   const stage = stageHasRole(item)
     ? parseRoleStage(item, common, versions)
-    : parseVerifyStage(item, common, version2);
+    : parseVerifyStage(item, common, version2 && (verify.length > 0 || unattendedTriggers(catalog, item) === 1));
   const claimed = groupExtensions(catalog, 'stage', item);
   if (Object.keys(claimed).length > 0) stage.extensions = claimed;
   return { stage, item };

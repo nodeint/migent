@@ -1,4 +1,5 @@
 /** Pure execution-history queries and verify/revision policy over stage snapshots; no scheduling. */
+import type { ExtensionCatalog, ReasonClass } from '@nodeint/migent-contracts';
 import { conditionalReach, dependencyClosure, isWorkflowV2, routeListsStage, type StageSpec, type WorkflowDocument } from '@nodeint/migent-workflow';
 
 import { type ExecutionSnapshot } from './outputs.js';
@@ -88,13 +89,44 @@ export const VERIFY_EXHAUSTED = 'verify_exhausted';
 
 export const VERIFY_FAILED = 'verify_failed';
 
-export function failedStageCount(snapshots: readonly ExecutionSnapshot[], stageId: string): number {
+/** Failure reason to class, as declared by the catalog entries of the run. */
+export type ReasonClasses = Readonly<Record<string, ReasonClass>>;
+
+/** The classes of the core verify reasons, until the verification plugin declares them itself. */
+const CORE_REASON_CLASSES: ReasonClasses = {
+  [VERIFY_EXHAUSTED]: 'held_conversation',
+  [VERIFY_FAILED]: 'held_rerun',
+};
+
+/** The reason classes of a catalog: the core verify reasons plus every declared reason. */
+export function reasonClassesOf(catalog: ExtensionCatalog | undefined): ReasonClasses {
+  return Object.assign({}, CORE_REASON_CLASSES, ...(catalog ?? []).map((entry) => entry.reasons ?? {}));
+}
+
+/** The class of a failure reason, or null for an ordinary failure. */
+export function reasonClassOf(
+  reason: string | null | undefined,
+  classes: ReasonClasses = CORE_REASON_CLASSES,
+): ReasonClass | null {
+  if (reason === null || reason === undefined || !Object.hasOwn(classes, reason)) return null;
+  return classes[reason] ?? null;
+}
+
+/** Whether a failure reason is held: it waits for a conversation or a rerun instead of stopping as a stage failure. */
+export function isHeldReason(reason: string | null | undefined, classes?: ReasonClasses): boolean {
+  return reasonClassOf(reason, classes) !== null;
+}
+
+export function failedStageCount(
+  snapshots: readonly ExecutionSnapshot[],
+  stageId: string,
+  classes?: ReasonClasses,
+): number {
   return snapshots.filter(
     (snapshot) =>
       snapshot.stageId === stageId &&
       snapshot.status === 'failed' &&
-      snapshot.failureReason !== VERIFY_EXHAUSTED &&
-      snapshot.failureReason !== VERIFY_FAILED,
+      !isHeldReason(snapshot.failureReason, classes),
   ).length;
 }
 
@@ -102,9 +134,10 @@ export function failedStageCount(snapshots: readonly ExecutionSnapshot[], stageI
 export function verifyExhaustedExecution(
   snapshots: readonly ExecutionSnapshot[],
   stageId: string,
+  classes?: ReasonClasses,
 ): ExecutionSnapshot | null {
   const latest = latestStageSnapshot(snapshots, stageId);
-  if (latest !== null && latest.status === 'failed' && latest.failureReason === VERIFY_EXHAUSTED) {
+  if (latest !== null && latest.status === 'failed' && reasonClassOf(latest.failureReason, classes) === 'held_conversation') {
     return latest;
   }
   return null;
@@ -114,9 +147,10 @@ export function verifyExhaustedExecution(
 export function verifyFailedExecution(
   snapshots: readonly ExecutionSnapshot[],
   stageId: string,
+  classes?: ReasonClasses,
 ): ExecutionSnapshot | null {
   const latest = latestStageSnapshot(snapshots, stageId);
-  if (latest !== null && latest.status === 'failed' && latest.failureReason === VERIFY_FAILED) {
+  if (latest !== null && latest.status === 'failed' && reasonClassOf(latest.failureReason, classes) === 'held_rerun') {
     return latest;
   }
   return null;

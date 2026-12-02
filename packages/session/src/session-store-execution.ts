@@ -100,23 +100,23 @@ function runningExecutionMetadata(input: {
   order: number;
   stageId: string;
   attempt: number;
-  verifyOnly: boolean;
+  kind: string | null;
   client: string;
   model: string;
   options: Record<string, string> | null | undefined;
   resumesExecutionId: string | null;
   createdAt: string;
 }): Record<string, unknown> {
-  const { sessionId, executionId, order, stageId, attempt, verifyOnly, client, model, options } = input;
+  const { sessionId, executionId, order, stageId, attempt, kind, client, model, options } = input;
   return {
     session_id: sessionId,
     execution_id: executionId,
     execution_order: order,
     stage_id: stageId,
     stage_attempt: attempt,
-    ...(verifyOnly ? { kind: 'verify' } : {}),
-    client: verifyOnly ? null : client,
-    model: verifyOnly ? null : model,
+    ...(kind === null ? {} : { kind }),
+    client: kind === null ? client : null,
+    model: kind === null ? model : null,
     options: { ...(options ?? {}) },
     agent_id: null,
     resumes_execution_id: input.resumesExecutionId,
@@ -232,7 +232,7 @@ export function writeStartedExecution(
     order: number;
     stageId: string;
     attempt: number;
-    verifyOnly: boolean;
+    kind: string | null;
     client: string;
     model: string;
     options: Record<string, string> | null | undefined;

@@ -231,8 +231,12 @@ export {
 } from './selection.js';
 export {
   failedStageCount,
+  isHeldReason,
   latestCompleteByStage,
   latestStageSnapshot,
+  type ReasonClasses,
+  reasonClassesOf,
+  reasonClassOf,
   type RevisionQuery,
   revisionResumeExecution,
   revisionStop,
@@ -280,6 +284,7 @@ export { hasPendingResume, pendingResumeStops, stageStopFacts } from './resume-s
 export { missingOutputNames, missingOutputProducers, readyOutsideStoppedBranches, schedulableStageIds, version2IdleReason } from './selection.js';
 export { version2GraphQuiet } from './selection.js';
 export { currentCompleteByStage, VERIFY_EXHAUSTED } from './selection-history.js';
+export { heldStopExecution } from './selection-stops.js';
 export type { ResolutionEvent, StageStopName, StopFacts, StopResolutionState } from './session-status-policy.js';
 export {
   acceptsBlockedResume,

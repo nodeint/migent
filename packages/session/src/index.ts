@@ -6,6 +6,7 @@ export type { FrozenExtensionRecord, FrozenExtensions } from './freeze-extension
 export type { PluginFreezeInput, PluginResponseResult, PluginResponseResults, PluginsFrozenEntries } from './freeze-plugins.js';
 export { recordPluginsFrozen } from './freeze-plugins.js';
 export type { FrozenResponseContract, FrozenResponseContracts } from './freeze-response.js';
+export type { FrozenStagePrompt, FrozenStagePrompts } from './freeze-stage-prompts.js';
 export type {
   LegacyExecutionClient,
   LegacyExecutionEvidence,

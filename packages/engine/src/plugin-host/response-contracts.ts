@@ -5,7 +5,7 @@ import type { PluginResponseResult, PluginResponseResults } from '@nodeint/migen
 type Level = 'stage' | 'workflow';
 type Mapping = Record<string, unknown>;
 
-const isMapping = (value: unknown): value is Mapping => typeof value === 'object' && value !== null && !Array.isArray(value);
+export const isMapping = (value: unknown): value is Mapping => typeof value === 'object' && value !== null && !Array.isArray(value);
 
 function deepFreeze<T>(value: T): T {
   if (typeof value === 'object' && value !== null) {
@@ -27,7 +27,7 @@ function ownValues(plugin: Plugin, level: Level, body: Mapping): Mapping {
 }
 
 /** The mapping without any plugin key: every key some registered plugin claims on that level is dropped. */
-function coreOnly(registry: PluginRegistry, level: Level, body: Mapping): Mapping {
+export function coreOnly(registry: PluginRegistry, level: Level, body: Mapping): Mapping {
   const claimed = new Set(registry.ids().flatMap((id) => claimedKeys(registry.get(id), level)));
   return Object.fromEntries(Object.entries(body).filter(([key]) => !claimed.has(key)));
 }
@@ -66,7 +66,7 @@ function chain(registry: PluginRegistry, config: Mapping): Plugin[] {
   });
 }
 
-interface StageSite {
+export interface StageSite {
   readonly registry: PluginRegistry;
   readonly config: Mapping;
   readonly workflow: Mapping;
@@ -74,7 +74,11 @@ interface StageSite {
   readonly core: Mapping;
 }
 
-function stageInput(site: StageSite, plugin: Plugin, stage: Mapping & { id: string }): PluginResponseContractInput {
+export function stageInput(
+  site: StageSite,
+  plugin: Plugin,
+  stage: Mapping & { id: string },
+): PluginResponseContractInput {
   const { registry, config, workflow, core } = site;
   const entry = isMapping(config.plugins) ? config.plugins[plugin.manifest.id] : undefined;
   return detached({

@@ -275,7 +275,11 @@ export interface StageContext {
   stage: { id: string; role: string; instructions: readonly string[]; verify: readonly string[] };
   roleInstructions: readonly string[];
   constraints: readonly string[];
-  upstream: readonly { stageId: string; path: string; verify: boolean; description: string | null; updated: boolean }[];
+  upstream: readonly {
+    stageId: string; path: string; verify: boolean; label?: string | null; description: string | null; updated: boolean;
+  }[];
+  /** Frozen plugin sections, rendered after the verify section. */
+  contributions?: readonly { title: string; body: string }[];
   routed: unknown;
   blocked: unknown;
   failed?: unknown;
@@ -286,7 +290,7 @@ export interface StageContext {
 export function renderStageStart(context: StageContext): string {
   const roleInstructions = [...new Set(context.roleInstructions)];
   const stageInstructions = [...new Set(context.stage.instructions)].filter((line) => !roleInstructions.includes(line));
-  return renderPrompt('stage-start', { ...context, roleInstructions, stageInstructions });
+  return renderPrompt('stage-start', { contributions: [], ...context, roleInstructions, stageInstructions });
 }
 
 export function renderStageContinue(context: object): string {

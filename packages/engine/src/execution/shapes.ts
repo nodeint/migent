@@ -101,7 +101,7 @@ export const verifyInputCheck: Check = shape({
 });
 
 export const lifecycleInputCheck: Check = shape({
-  point: oneOf('execution.starting', 'outcome.proposed'), turn: isNumber, index: isNumber, pluginState: isRecord,
+  point: oneOf('execution.starting', 'outcome.proposed', 'stage.unattended'), turn: isNumber, index: isNumber, pluginState: isRecord,
 });
 
 export const lifecycleOutputCheck: Check = shape({

@@ -75,6 +75,7 @@ decides and records every effect.
 | --- | --- |
 | `execution.starting` | Before the first turn, until its chain has committed. An execution reopened after an interrupted chain runs it again, and one past it does not |
 | `outcome.proposed` | After a `complete` handoff passes every core gate, before the outcome commits. This covers a fresh turn and a saved reply that a resumed execution gates |
+| `stage.unattended` | The whole body of an unattended stage: a stage that has no conversation and no client |
 
 - A plugin registers at most one handler per point at activation: `call.lifecycle.on`, with the point in
   `uses.lifecycle`.
@@ -130,6 +131,27 @@ The host fails closed and the failure is recoverable:
 - A stage with a core `verify` list and a trigger keeps the verify run. `outcome.proposed` runs after a passing
   verify and before the stage completes.
 - Handlers of one point run in chain order, and the first directive other than `proceed` ends the chain.
+
+### Unattended stages
+
+A catalog entry may declare `unattended {trigger, execution_kind}`. A stage with no `verify` list and that trigger key
+set is unattended: the core runs the entry's `stage.unattended` chain and records `kind: <execution_kind>` in
+`execution.json`. It has no role, no conversation, and no client. A `fail` directive ends it, and on resume the core
+reruns the declared kind with a new execution and never reopens a client. The freeze records the entry's `unattended`
+pair under `extensions.<plugin>`, so a stage keeps parsing from its freeze alone. A malformed record makes the freeze
+corrupt. The host rules above apply to `stage.unattended` unchanged.
+
+### Failure classes, files, and prompt contributions
+
+- A catalog entry's `reasons` map names each failure reason as `held_conversation` (exit 6) or `held_rerun` (exit 7).
+  Scheduling, `markFailedResumes`, stop reasons, and exit mapping read the classes, and a rerun hold outranks a
+  conversation hold. A held conversation resumes with the stored `resume_prompt` alone, or after the full stage
+  prompt. The exit rows are described generically in the exit-code reference.
+- `files.report` names the report file and the progress pointer. The failure report and the CLI label (`cli_label`)
+  read them, and `files.upstream_label` names that file in dependency and route-back lines of later stage prompts.
+- A plugin's optional `stagePrompt(input)` is evaluated once at freeze time and frozen under
+  `targets.<stage>.extensions.$stage_prompts.<plugin>`. Its title and body render in the stage-start prompt after the
+  Verify section. A resume never evaluates it again.
 
 ## Boundary rules
 

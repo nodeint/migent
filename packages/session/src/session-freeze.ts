@@ -44,6 +44,7 @@ import { errorText, readFreezeMapping } from './freeze-file.js';
 import type { PluginFreezeInput, PluginsFrozenEntries } from './freeze-plugins.js';
 import { freezeResponseContracts, type FrozenResponseContracts, readFrozenResponseContracts, responseOwners } from './freeze-response.js';
 import { sessionMapping } from './freeze-session-mapping.js';
+import { type FrozenStagePrompts, readFrozenStagePrompts, withStagePrompts } from './freeze-stage-prompts.js';
 import { readTargets, resolveFreezeTargets } from './freeze-targets.js';
 import { type LegacyPolicyData, readLegacyFreeze } from './legacy-freeze.js';
 import { workflowFile } from './live-workflow.js';
@@ -68,6 +69,8 @@ export interface WorkflowFreeze {
   extensions: FrozenExtensions;
   /** Active response contracts by stage and plugin, with their frozen payload schemas; empty when none. */
   responseContracts: FrozenResponseContracts;
+  /** Frozen `stagePrompt` contributions by stage and plugin; never evaluated again on resume. */
+  stagePrompts: FrozenStagePrompts;
 }
 
 export interface WrittenFreeze {
@@ -133,6 +136,7 @@ export function writeWorkflowFreeze(sessionDirectory: string, source: FreezeSour
   const filePath = path.join(sessionDirectory, WORKFLOW_FREEZE_FILE);
   parseWorkflowMapping(workflowBody, filePath, { extensions: catalog });
   const results = source.plugins?.responseContracts?.(config, workflowBody) ?? {};
+  const prompts = source.plugins?.stagePrompts?.(config, workflowBody) ?? {};
   const owners = responseOwners(results);
   const extensionKeys = freezeExtensionKeys(catalog, {
     workflow, targets: resolved, roleTargets, responseOwners: owners,
@@ -144,7 +148,7 @@ export function writeWorkflowFreeze(sessionDirectory: string, source: FreezeSour
       source_sha256: sourceSha256,
       workflow: workflowBody,
       roles,
-      targets,
+      targets: withStagePrompts(targets, prompts),
       ...(sections === null ? {} : { config: sections }),
       ...extensionKeys,
       ...contracts,
@@ -190,6 +194,7 @@ export function readWorkflowFreeze(
     legacy,
     config: readFrozenConfigSections(parsed.config, (message) => corrupt(filePath, message)),
     extensions,
+    stagePrompts: readFrozenStagePrompts(parsed, { records: extensions.records, filePath }),
     responseContracts: readFrozenResponseContracts(parsed, {
       records: extensions.records,
       stageIds: Object.keys(workflow.stages),

@@ -16,7 +16,11 @@
 
 After `status: complete`, Migent runs these commands in order. Completion counts only if all exit 0; otherwise you get the report and fix it here.
 {{#each stage.verify}}
-- `{{this}}`{{/each}}{{/if}}{{> continuation}}{{#if prior}}
+- `{{this}}`{{/each}}{{/if}}{{#each contributions}}
+
+### {{title}}
+
+{{body}}{{/each}}{{> continuation}}{{#if prior}}
 
 ## Prior session
 

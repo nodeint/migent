@@ -1,16 +1,17 @@
 import { dependencyClosure, type WorkflowDocument } from '@nodeint/migent-workflow';
 
 import { type ExecutionSnapshot } from './outputs.js';
-import { revisionResumeExecution, verifyExhaustedExecution } from './selection-history.js';
+import { type ReasonClasses, revisionResumeExecution, verifyExhaustedExecution } from './selection-history.js';
 
 export interface RunPool {
   readonly running: readonly string[];
   readonly concurrency: number;
   readonly snapshots?: readonly ExecutionSnapshot[];
+  readonly reasonClasses?: ReasonClasses;
 }
 
 export function runnableNow(workflow: WorkflowDocument, ready: readonly string[], pool: RunPool): string[] {
-  const { running, concurrency, snapshots = [] } = pool;
+  const { running, concurrency, snapshots = [], reasonClasses } = pool;
   if (concurrency < 1) return [];
   const ordered = declarationOrder(workflow, ready);
   const suspended = suspendedReady(workflow, ordered);
@@ -21,7 +22,7 @@ export function runnableNow(workflow: WorkflowDocument, ready: readonly string[]
     if (working.size >= concurrency) break;
     if (!workflow.stages[stageId] || working.has(stageId) || suspended.has(stageId)) continue;
     if (overlapsWorking(workflow, stageId, working)) continue;
-    if (mustRunAlone(workflow, stageId, snapshots)) {
+    if (mustRunAlone(workflow, stageId, { snapshots, classes: reasonClasses })) {
       // Borrowed agent. Skip it while anything else is in this turn; do not block the rest.
       if (working.size > 0) continue;
       started.push(stageId);
@@ -68,12 +69,13 @@ function overlapsWorking(workflow: WorkflowDocument, stageId: string, working: R
 function mustRunAlone(
   workflow: WorkflowDocument,
   stageId: string,
-  snapshots: readonly ExecutionSnapshot[],
+  history: { snapshots: readonly ExecutionSnapshot[]; classes: ReasonClasses | undefined },
 ): boolean {
+  const { snapshots, classes } = history;
   const stage = workflow.stages[stageId];
   if (!stage?.resumeFrom) return false;
   // Verify repair and a route back continue this stage's own agent.
-  if (verifyExhaustedExecution(snapshots, stageId) !== null) return false;
+  if (verifyExhaustedExecution(snapshots, stageId, classes) !== null) return false;
   if (revisionResumeExecution(workflow, snapshots, stageId) !== null) return false;
   return true;
 }

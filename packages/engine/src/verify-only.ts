@@ -88,12 +88,12 @@ function startLine(stage: VerifyOnlyStageSpec, attempt: number | null): string {
   return `${base} — ${stage.description}.`;
 }
 
-function executionJson(
+export function executionJson(
   store: SessionStore,
   context: ExecutionContext,
-  result: { outcomeStatus: string; failureReason: string },
+  result: { outcomeStatus: string; failureReason: string; failureDetail?: string },
 ): RunResult {
-  const { outcomeStatus, failureReason } = result;
+  const { outcomeStatus, failureReason, failureDetail = '' } = result;
   const sessionStatus = store.readSessionStatus(context.sessionId);
   return {
     agent_id: '',
@@ -102,6 +102,7 @@ function executionJson(
     execution_id: context.executionId,
     artifact_directory: context.artifactDirectory,
     failure_reason: failureReason,
+    ...(failureDetail === '' ? {} : { failure_detail: failureDetail }),
     failure_kind: '',
     reset_at: '',
     client: '',
@@ -109,6 +110,6 @@ function executionJson(
     outcome_decision: '',
     session_status: typeof sessionStatus.status === 'string' ? sessionStatus.status : '',
     response: '',
-    execution_status: failureReason === '' ? 'completed' : 'failed',
+    execution_status: outcomeStatus === 'complete' ? 'completed' : 'failed',
   };
 }

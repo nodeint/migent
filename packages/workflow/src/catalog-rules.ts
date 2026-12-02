@@ -13,6 +13,14 @@ import { draftGraphView, type RuleSource, strictGraphView } from './graph-view.j
 import type { StageSpec } from './model.js';
 import { isRecord } from './record.js';
 
+/** How many catalog entries' unattended triggers are set on the raw stage. */
+export function unattendedTriggers(catalog: ExtensionCatalog, item: Record<string, unknown>): number {
+  return catalog.filter((entry) => {
+    const value = entry.unattended === undefined ? undefined : item[entry.unattended.trigger];
+    return value !== undefined && value !== null;
+  }).length;
+}
+
 /** The artifact file names every entry of the catalog reserves, in catalog order. */
 export function reservedArtifactNames(catalog: ExtensionCatalog): string[] {
   return catalog.flatMap((entry) => entry.files?.names ?? []);

@@ -13,17 +13,17 @@ import {
   currentCompleteByStage,
   dependsOnStage,
   incomingRouters,
+  isHeldReason,
   latestSnapshot,
   latestStageSnapshot,
   latestVisitOrder,
+  type ReasonClasses,
   revisionStop,
   routersCompletedSince,
   routerSkippedSince,
   type ScheduleView,
   scheduleView,
   supersedingSkip,
-  VERIFY_EXHAUSTED,
-  VERIFY_FAILED,
   verifyExhaustedExecution,
   verifyFailedExecution,
 } from './selection-history.js';
@@ -62,6 +62,8 @@ export interface ScheduleState {
   readonly resumes?: readonly BlockResume[] | null;
   /** Resume decisions the session waits for. Absent: behavior is as without resume policies. */
   readonly pendingResumes?: readonly PendingResumeStop[] | null;
+  /** Declared failure reasons and their classes. Absent: only the core verify reasons are held. */
+  readonly reasonClasses?: ReasonClasses;
 }
 
 /** A bare session status, or the part of the schedule state a quiet check reads. */
@@ -77,13 +79,13 @@ export function nextStage(
   snapshots: readonly ExecutionSnapshot[],
   state: ScheduleState,
 ): NextStageResult {
-  const { sessionStatus, resumes } = state;
+  const { sessionStatus } = state;
   if (snapshots.some((snapshot) => snapshot.status === 'running')) {
     return new NextStageError('an execution is still running');
   }
   if (endsScheduling(sessionStatus)) return new Stop(stopReasonFor(sessionStatus));
   const latest = latestSnapshot(snapshots);
-  if (latest !== null && latest.status === 'failed') return afterFailedStage(latest, sessionStatus, resumes);
+  if (latest !== null && latest.status === 'failed') return afterFailedStage(latest, state);
   if (isWorkflowV2(workflow)) return nextVersion2Stage(workflow, snapshots, sessionStatus);
   const pendingStop = pendingResumeStop(workflow, snapshots, state);
   if (pendingStop !== null) return pendingStop;
@@ -111,14 +113,10 @@ function pendingResumeStop(
 }
 
 /** A failed latest stage stops the session unless it failed verification or was resumed. */
-function afterFailedStage(
-  latest: ExecutionSnapshot,
-  sessionStatus: ScheduleState['sessionStatus'],
-  resumes: ScheduleState['resumes'],
-): NextStageResult {
+function afterFailedStage(latest: ExecutionSnapshot, state: Pick<ScheduleState, 'sessionStatus' | 'resumes' | 'reasonClasses'>): NextStageResult {
+  const { sessionStatus, resumes, reasonClasses } = state;
   if (
-    latest.failureReason !== VERIFY_EXHAUSTED &&
-    latest.failureReason !== VERIFY_FAILED &&
+    !isHeldReason(latest.failureReason, reasonClasses) &&
     !failedResumed(sessionStatus, latest.executionId, resumes)
   ) {
     return new Stop('stage_failed');
@@ -195,29 +193,26 @@ export function readyStages(
   snapshots: readonly ExecutionSnapshot[],
   state: ScheduleState,
 ): string[] {
-  const { sessionStatus, revisionBaselines, resumes, pendingResumes } = state;
+  const { revisionBaselines, pendingResumes } = state;
   return candidateStageIds(workflow, snapshots).filter((stageId) => {
     const latest = latestStageSnapshot(snapshots, stageId);
     if (hasPendingResume(pendingResumes, stageId)) return false;
-    if (latest !== null && !latestAllowsDispatch(latest, sessionStatus, resumes)) return false;
+    if (latest !== null && !latestAllowsDispatch(latest, state)) return false;
     if (revisionStop(workflow, snapshots, { stageId, revisionBaselines })) return false;
     return true;
   });
 }
 
 /** Whether a stage's latest execution leaves it free to dispatch again. */
-function latestAllowsDispatch(
-  latest: ExecutionSnapshot,
-  sessionStatus: string,
-  resumes: ScheduleState['resumes'],
-): boolean {
+function latestAllowsDispatch(latest: ExecutionSnapshot, state: Pick<ScheduleState, 'sessionStatus' | 'resumes' | 'reasonClasses'>): boolean {
+  const { sessionStatus, resumes, reasonClasses } = state;
   if (latest.status === 'running') return false;
   // Continue reopens this execution. A new dispatch would leave the cancelled one behind.
   if (latest.status === 'cancelled') return false;
   // Snapshots keep the blocked outcome after continue. The resume event is the signal.
   if (unresolvedStageStop(latest, sessionStatus, resumes)) return false;
   if (latest.status !== 'failed') return true;
-  if (latest.failureReason === VERIFY_EXHAUSTED || latest.failureReason === VERIFY_FAILED) return false;
+  if (isHeldReason(latest.failureReason, reasonClasses)) return false;
   return failedResumed(sessionStatus, latest.executionId, resumes);
 }
 
@@ -465,8 +460,9 @@ export function schedulableStageIds(
   const extra: string[] = [];
   for (const stageId of Object.keys(workflow.stages)) {
     if (ancestorStopped(workflow, stageId, stopped)) continue;
-    const repair = !verifyTried.has(stageId) && verifyExhaustedExecution(snapshots, stageId) !== null;
-    const rerun = !verifyOnlyTried.has(stageId) && verifyFailedExecution(snapshots, stageId) !== null;
+    const { reasonClasses } = state;
+    const repair = !verifyTried.has(stageId) && verifyExhaustedExecution(snapshots, stageId, reasonClasses) !== null;
+    const rerun = !verifyOnlyTried.has(stageId) && verifyFailedExecution(snapshots, stageId, reasonClasses) !== null;
     if (!repair && !rerun) continue;
     extra.push(stageId);
   }
@@ -501,12 +497,13 @@ function stoppedStageIds(
   snapshots: readonly ExecutionSnapshot[],
   state: ScheduleState,
 ): Set<string> {
-  const { sessionStatus, resumes, pendingResumes } = state;
+  const { sessionStatus, resumes, pendingResumes, reasonClasses } = state;
   const stopped = new Set<string>();
   for (const stageId of Object.keys(workflow.stages)) {
     const latest = latestStageSnapshot(snapshots, stageId);
     if (hasPendingResume(pendingResumes, stageId)) stopped.add(stageId);
-    if (latest !== null && stoppedLatest(latest, { sessionStatus, resumes })) stopped.add(stageId);
+    const view = { sessionStatus, resumes, ...(reasonClasses === undefined ? {} : { reasonClasses }) };
+    if (latest !== null && stoppedLatest(latest, view)) stopped.add(stageId);
   }
   return stopped;
 }

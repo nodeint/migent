@@ -407,8 +407,22 @@ export interface PluginResponseContract {
   readonly instructions: string;
 }
 
+/** What `Plugin.stagePrompt` reads. The same detached data as the response contract. */
+export type PluginStagePromptInput = PluginResponseContractInput;
+
+/** A section a plugin adds to the stage-start prompt. Both fields are non-blank text. */
+export interface PluginStagePrompt {
+  readonly title: string;
+  readonly body: string;
+}
+
 export interface Plugin {
   readonly manifest: PluginManifest;
+  /**
+   * Plugin API 1.5. Optional and pure: no I/O, no clock. Evaluated per stage when the session freezes, never on
+   * resume. `null` adds no section. The stage-start prompt renders it as `### <title>` and the body.
+   */
+  readonly stagePrompt?: (input: PluginStagePromptInput) => PluginStagePrompt | null;
   /**
    * Plugin API 1.2. Optional and pure: no I/O, no clock. Evaluated per stage when the session freezes, never on
    * resume. `null` leaves the extension inactive for the stage. Needs a `response` entry in the catalog.

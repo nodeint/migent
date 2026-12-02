@@ -26,7 +26,7 @@ const list = (value: PlainData | undefined): readonly { readonly [key: string]: 
   Array.isArray(value) ? value as unknown as readonly { readonly [key: string]: PlainData }[] : [];
 
 /** Turn files, then events in list order: the writes before the execution save. */
-function beforeChanges(turn: number, directive: Directive): Change[] {
+export function beforeChanges(turn: number, directive: Directive): Change[] {
   const files = list(directive.turn_files).map((file): Change => ({
     kind: 'saveTurnFile', turn, name: String(file.name), text: String(file.content),
   }));
@@ -39,7 +39,7 @@ function beforeChanges(turn: number, directive: Directive): Change[] {
 }
 
 /** `publish`: the copies after the execution save, for a `proceed` directive only. */
-function afterChanges(turn: number, directive: Directive): Change[] {
+export function afterChanges(turn: number, directive: Directive): Change[] {
   const names = directive.directive === 'proceed' && Array.isArray(directive.publish) ? directive.publish : [];
   return names.map((name): Change => ({ kind: 'publishTurnFile', turn, name: String(name) }));
 }

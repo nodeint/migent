@@ -3,7 +3,7 @@ import path from 'node:path';
 
 import { exitCode } from '@nodeint/migent-contracts';
 import { cancellationSignal, ConfigurationError, endsScheduling, type ExecutionSnapshot, exitFor, type PendingResumeStop, stageStopStatus, stopReasonFor } from '@nodeint/migent-kernel';
-import { latestStageSnapshot, readyStages, revisionStop, runnableNow, schedulableStageIds, Stop, VERIFY_EXHAUSTED, VERIFY_FAILED, version2IdleReason, writeJsonAtomic } from '@nodeint/migent-kernel';
+import { heldStopExecution, isHeldReason, latestStageSnapshot, readyStages, type ReasonClasses, reasonClassOf, revisionStop, runnableNow, schedulableStageIds, Stop, version2IdleReason, writeJsonAtomic } from '@nodeint/migent-kernel';
 import { clearInFlightExecution, noteInFlightExecution } from '@nodeint/migent-session';
 import { isRecord, isWorkflowV2 } from '@nodeint/migent-workflow';
 
@@ -11,6 +11,7 @@ import {
   assertStageDispatchable,
   dispatchExecuteStage,
   executeFinal,
+  executeFinalWith,
   type ExecuteResult,
   type ExecuteRun,
   resumeInputs,
@@ -45,15 +46,21 @@ export async function runExecuteOnce(
   const stage = await trackDispatch(sessionId, tasks, (note) =>
     dispatchExecuteStage(run, { stageId: chosen, status, snapshots, scoped }, note),
   );
-  return onceResult(store.readSessionStatus(sessionId), stage);
+  return onceResult(store.readSessionStatus(sessionId), stage, run.runner.reasonClasses);
 }
 
-const STAGE_STOP_REASONS: readonly string[] = [VERIFY_FAILED, VERIFY_EXHAUSTED];
 
 // Maps the single dispatched stage and the refreshed session status to the pass result.
-function onceResult(status: Record<string, unknown>, stage: Record<string, unknown>): ExecuteResult {
+function onceResult(
+  status: Record<string, unknown>,
+  stage: Record<string, unknown>,
+  classes?: ReasonClasses,
+): ExecuteResult {
   const failureReason = text(stage.failure_reason);
-  if (STAGE_STOP_REASONS.includes(failureReason)) return executeFinal(status, failureReason, [stage]);
+  if (isHeldReason(failureReason, classes)) {
+    const stopExecutionId = text(stage.execution_id);
+    return executeFinalWith(status, failureReason, { stages: [stage], classes, stopExecutionId });
+  }
   if (stage.failure_kind === 'quota') return executeFinal(status, 'quota', [stage]);
   const after = text(status.status);
   const stopReason = endsScheduling(after) ? stopReasonFor(after) : 'stage';
@@ -81,7 +88,7 @@ interface PassState {
 }
 
 function version1OnceStage(
-  run: Pick<ExecuteRun, 'workspace' | 'workflow' | 'sessionId'>,
+  run: Pick<ExecuteRun, 'workspace' | 'workflow' | 'sessionId' | 'runner'>,
   state: PassState,
   stageId: string | null,
 ): string | ExecuteResult {
@@ -90,9 +97,13 @@ function version1OnceStage(
   const selected = selectedStage(
     workflow,
     snapshots,
-    { sessionStatus: text(status.status), ...resumeInputs(workspace, sessionId) },
+    { sessionStatus: text(status.status), ...resumeInputs(workspace, sessionId, run.runner.reasonClasses) },
   );
-  if (selected instanceof Stop) return executeFinal(status, selected.reason, []);
+  if (selected instanceof Stop) {
+    const stopExecutionId = idleStopExecution(run, snapshots, selected.reason);
+    const classes = run.runner.reasonClasses;
+    return executeFinalWith(status, selected.reason, { stages: [], classes, stopExecutionId });
+  }
   if (stageId !== null && selected.stageId !== stageId) {
     throw new ConfigurationError(`Stage ${stageId} is not the eligible stage ${selected.stageId}.`);
   }
@@ -102,14 +113,18 @@ function version1OnceStage(
   return selected.stageId;
 }
 
+function notEligible(stageId: string, first = ''): ConfigurationError {
+  return new ConfigurationError(`Stage ${stageId} is not the eligible stage ${first}.`);
+}
+
 function version2OnceStage(
-  run: Pick<ExecuteRun, 'workspace' | 'workflow' | 'sessionId'>,
+  run: Pick<ExecuteRun, 'workspace' | 'workflow' | 'sessionId' | 'runner'>,
   state: PassState,
   stageId: string | null,
 ): string | ExecuteResult {
   const { workspace, workflow, sessionId } = run;
   const { snapshots, status } = state;
-  const inputs = resumeInputs(workspace, sessionId);
+  const inputs = resumeInputs(workspace, sessionId, run.runner.reasonClasses);
   const { resumes } = inputs;
   const schedule = { sessionStatus: text(status.status), revisionBaselines: revisionBaselines(status), ...inputs };
   const schedulable = schedulableStageIds(workflow, snapshots, { ...schedule, verifyTried: new Set() });
@@ -124,10 +139,11 @@ function version2OnceStage(
     if (next === undefined) return idleResult(run, state, schedule);
     chosen = next;
   } else {
-    if (unresumedFailure(snapshots, resumes, stageId)) return executeFinal(status, 'stage_failed', []);
+    if (unresumedFailure({ snapshots, resumes, classes: run.runner.reasonClasses }, stageId)) {
+      return executeFinal(status, 'stage_failed', []);
+    }
     if (!schedulable.includes(stageId)) {
-      const first = runnable[0] ?? readyStages(workflow, snapshots, schedule)[0] ?? '';
-      throw new ConfigurationError(`Stage ${stageId} is not the eligible stage ${first}.`);
+      throw notEligible(stageId, runnable[0] ?? readyStages(workflow, snapshots, schedule)[0]);
     }
     chosen = stageId;
   }
@@ -138,23 +154,44 @@ function version2OnceStage(
 }
 
 
+/**
+ * The execution behind an idle held stop: the scheduler's selected latest failure, when it holds the stop reason.
+ * A stop chosen by a dispatch names that dispatch's own execution instead.
+ */
+function idleStopExecution(
+  run: Pick<ExecuteRun, 'workflow' | 'runner'>,
+  snapshots: readonly ExecutionSnapshot[],
+  reason: string,
+): string | null {
+  const held = heldStopExecution(run.workflow, snapshots, run.runner.reasonClasses);
+  return held?.failureReason === reason ? held.executionId : null;
+}
+
 // Reports why nothing can run, or fails when the workflow has no eligible stage at all.
 function idleResult(
-  run: Pick<ExecuteRun, 'workflow'>,
+  run: Pick<ExecuteRun, 'workflow' | 'runner'>,
   state: PassState & { readonly stages?: Record<string, unknown>[] },
   schedule: Schedule,
 ): ExecuteResult {
   const reason = version2IdleReason(run.workflow, state.snapshots, schedule);
   if (reason === 'no eligible stage') throw new ConfigurationError('no eligible stage');
-  return executeFinal(state.status, reason, state.stages ?? []);
+  return executeFinalWith(state.status, reason, {
+    stages: state.stages ?? [],
+    classes: run.runner.reasonClasses,
+    stopExecutionId: idleStopExecution(run, state.snapshots, reason),
+  });
 }
 
 
 // True when the stage's latest execution failed (not by verify) and was never resumed from failure.
-function unresumedFailure(snapshots: readonly ExecutionSnapshot[], resumes: Resumes, stageId: string): boolean {
+function unresumedFailure(
+  history: { snapshots: readonly ExecutionSnapshot[]; resumes: Resumes; classes?: ReasonClasses },
+  stageId: string,
+): boolean {
+  const { snapshots, resumes, classes } = history;
   const latest = latestStageSnapshot(snapshots, stageId);
   if (latest?.status !== 'failed') return false;
-  if (latest.failureReason === VERIFY_EXHAUSTED || latest.failureReason === VERIFY_FAILED) return false;
+  if (isHeldReason(latest.failureReason, classes)) return false;
   return !resumes.some(
     (event) =>
       event.event === 'session.active' && event.executionId === latest.executionId && event.data?.from === 'failed',
@@ -180,7 +217,32 @@ export interface LoopLimits {
 }
 
 function schedulingInputs(run: ExecuteRun, status: Record<string, unknown>) {
-  return { sessionStatus: text(status.status), ...resumeInputs(run.workspace, run.sessionId) };
+  const { workspace, sessionId, runner } = run;
+  return { sessionStatus: text(status.status), ...resumeInputs(workspace, sessionId, runner.reasonClasses) };
+}
+
+/** Records a dispatched stage, and returns the final result when it failed with a held reason, else null. */
+function heldStopResult(
+  run: Pick<ExecuteRun, 'store' | 'sessionId' | 'runner'>,
+  stage: Record<string, unknown>,
+  stages: Record<string, unknown>[],
+): ExecuteResult | null {
+  stages.push(stage);
+  const reason = text(stage.failure_reason);
+  const classes = run.runner.reasonClasses;
+  if (!isHeldReason(reason, classes)) return null;
+  return executeFinalWith(run.store.readSessionStatus(run.sessionId), reason, {
+    stages, classes, stopExecutionId: text(stage.execution_id),
+  });
+}
+
+function loopSelection(
+  run: ExecuteRun,
+  status: Record<string, unknown>,
+  snapshots: readonly ExecutionSnapshot[],
+): ReturnType<typeof selectedStage> {
+  if (holdsPending(status)) return new Stop('plugin_hold');
+  return selectedStage(run.workflow, snapshots, schedulingInputs(run, status));
 }
 
 export async function runExecuteLoop(run: ExecuteRun, limits: LoopLimits): Promise<ExecuteResult> {
@@ -188,28 +250,21 @@ export async function runExecuteLoop(run: ExecuteRun, limits: LoopLimits): Promi
   if (isWorkflowV2(workflow)) return runVersion2Pool(run, limits);
   const stages: Record<string, unknown>[] = [];
   let dispatched = limits.alreadyDispatched ?? 0;
-  const accept = (stage: Record<string, unknown>): ExecuteResult | null => {
-    stages.push(stage);
-    if (stage.failure_reason === VERIFY_FAILED) {
-      return executeFinal(store.readSessionStatus(sessionId), VERIFY_FAILED, stages);
-    }
-    if (stage.failure_reason === VERIFY_EXHAUSTED) {
-      return executeFinal(store.readSessionStatus(sessionId), VERIFY_EXHAUSTED, stages);
-    }
-    return null;
-  };
   while (true) {
     cancellationSignal().throwIfCancelled();
     store.reapOrphanedExecutions(sessionId, 'raise');
     const snapshots = store.executionSnapshots(sessionId);
     const status = store.readSessionStatus(sessionId);
-    const selected = holdsPending(status) ? new Stop('plugin_hold') : selectedStage(workflow, snapshots, schedulingInputs(run, status));
-    if (selected instanceof Stop) return executeFinal(status, selected.reason, stages);
-    if (
-      revisionStop(workflow, snapshots, { stageId: selected.stageId, revisionBaselines: revisionBaselines(status) })
-    ) {
-      return executeFinal(status, 'revisions_exhausted', stages);
+    const selected = loopSelection(run, status, snapshots);
+    if (selected instanceof Stop) {
+      return executeFinalWith(status, selected.reason, {
+        stages, classes: run.runner.reasonClasses, stopExecutionId: idleStopExecution(run, snapshots, selected.reason),
+      });
     }
+    const capped = revisionStop(workflow, snapshots, {
+      stageId: selected.stageId, revisionBaselines: revisionBaselines(status),
+    });
+    if (capped) return executeFinal(status, 'revisions_exhausted', stages);
     if (limits.maxDispatches !== null && dispatched >= limits.maxDispatches) {
       return executeFinal(status, 'dispatch_limit', stages);
     }
@@ -217,7 +272,7 @@ export async function runExecuteLoop(run: ExecuteRun, limits: LoopLimits): Promi
     const dispatchedStage = await trackDispatch(sessionId, tasks, (note) =>
       dispatchExecuteStage(run, { stageId: selected.stageId, status, snapshots }, note),
     );
-    const stopped = accept(dispatchedStage);
+    const stopped = heldStopResult(run, dispatchedStage, stages);
     if (stopped) return stopped;
   }
 }
@@ -265,8 +320,8 @@ class Version2Pool {
     if (stopped) return stopped;
     const capped = await this.settleCeiling();
     if (capped) return capped;
-    const baselines = revisionBaselines(status);
-    const schedule = { sessionStatus, revisionBaselines: baselines, ...resumeInputs(workspace, sessionId) };
+    const inputs = resumeInputs(workspace, sessionId, this.run.runner.reasonClasses);
+    const schedule = { sessionStatus, revisionBaselines: revisionBaselines(status), ...inputs };
     this.startRunnable({ snapshots, status }, schedule);
     const cappedAfterStart = await this.settleCeiling();
     if (cappedAfterStart) return cappedAfterStart;
@@ -312,8 +367,9 @@ class Version2Pool {
     )
       .then((stage) => {
         this.stages.push(stage);
-        if (stage.failure_reason === VERIFY_EXHAUSTED) this.verifyTried.add(stageId);
-        if (stage.failure_reason === VERIFY_FAILED) this.verifyOnlyTried.add(stageId);
+        const held = reasonClassOf(text(stage.failure_reason), this.run.runner.reasonClasses);
+        if (held === 'held_conversation') this.verifyTried.add(stageId);
+        if (held === 'held_rerun') this.verifyOnlyTried.add(stageId);
       })
       .catch((error: unknown) => {
         this.errors.push(error);
@@ -369,13 +425,15 @@ function dispatchLimitResult(
   const endSnapshots = store.executionSnapshots(sessionId);
   const endSession = text(endStatus.status);
   const endBaselines = revisionBaselines(endStatus);
-  const endInputs = resumeInputs(workspace, sessionId);
+  const endInputs = resumeInputs(workspace, sessionId, run.runner.reasonClasses);
   const endSchedule = { sessionStatus: endSession, revisionBaselines: endBaselines, ...endInputs };
   const remaining = schedulableStageIds(workflow, endSnapshots, { ...endSchedule, verifyTried, verifyOnlyTried });
   if (remaining.length > 0) return executeFinal(endStatus, 'dispatch_limit', stages);
   const reason = version2IdleReason(workflow, endSnapshots, endSchedule);
   if (reason === 'no eligible stage') return executeFinal(endStatus, 'dispatch_limit', stages);
-  return executeFinal(endStatus, reason, stages);
+  return executeFinalWith(endStatus, reason, {
+    stages, classes: run.runner.reasonClasses, stopExecutionId: idleStopExecution(run, endSnapshots, reason),
+  });
 }
 
 const BLOCKED_STATUS_FIELDS: ReadonlySet<string> = new Set([

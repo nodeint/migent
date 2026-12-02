@@ -141,7 +141,8 @@ export class HostLifecycle implements LifecycleHost {
     const chained = this.deps.plugins().map((plugin) => plugin.id);
     const ids = [...new Set([...chained, ...this.deps.registry.ids()])];
     return ids.flatMap((id) => {
-      const key = this.entryOf(id)?.triggers?.[point];
+      const entry = this.entryOf(id);
+      const key = point === 'stage.unattended' ? entry?.unattended?.trigger : entry?.triggers?.[point];
       if (key === undefined) return [];
       const value = stage.extensions?.[id]?.[key];
       return value === undefined || value === null ? [] : [{ plugin: id }];

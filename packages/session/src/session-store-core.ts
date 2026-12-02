@@ -1,6 +1,8 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 
+import type { ExtensionCatalog } from '@nodeint/migent-contracts';
+import { PLUGIN_EXTENSIONS } from '@nodeint/migent-contracts';
 import type { } from '@nodeint/migent-kernel';
 import { writeFileAtomic, writeJsonAtomic } from '@nodeint/migent-kernel';
 import { ConfigurationError } from '@nodeint/migent-kernel';
@@ -51,6 +53,8 @@ export class SessionStoreCore {
   public readonly workspace: string;
   public readonly sessionsDirectory: string;
   public readonly processInspector: ProcessInspector;
+  /** The catalog whose declared reasons and report files the store reads when it reports a failure. */
+  public catalog: ExtensionCatalog = PLUGIN_EXTENSIONS;
 
   constructor(
     workspace: string,
@@ -104,6 +108,7 @@ export class SessionStoreCore {
         outcomeDecision,
         failureReason: typeof metadata.failure_reason === 'string' ? metadata.failure_reason : null,
         verifyReport: verifyReportPath(context.directory, metadata.verify),
+        ...(typeof metadata.resume_prompt === 'string' && metadata.resume_prompt !== '' ? { resumePrompt: metadata.resume_prompt } : {}),
         ...(isRecord(metadata.response_extensions) ? { responseExtensions: metadata.response_extensions } : {}),
       });
     }

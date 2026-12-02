@@ -2,7 +2,9 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import type { PluginRegistry } from '@nodeint/migent-contracts';
-import type { CliClient, ClientRegistry, ExecutionSnapshot } from '@nodeint/migent-kernel';
+import type { ExtensionCatalog } from '@nodeint/migent-contracts';
+import type { CliClient, ClientRegistry, ExecutionSnapshot, ReasonClasses } from '@nodeint/migent-kernel';
+import { reasonClassesOf } from '@nodeint/migent-kernel';
 import { createNewSession } from '@nodeint/migent-kernel';
 import { CommandExecutor, DEFAULT_TIMEOUT_SEC } from '@nodeint/migent-kernel';
 import { DEFAULT_INTERRUPT_POLICY, type InterruptPolicy } from '@nodeint/migent-kernel';
@@ -74,6 +76,22 @@ export class AgentToolRunner {
   public readonly registry: ClientRegistry;
   /** Static plugin registry, injected by cli as the client registry is. Empty by default. */
   public pluginRegistry: PluginRegistry = EMPTY_PLUGIN_REGISTRY;
+
+  /** The declared catalog entries of every registered plugin: labels, report files, and reasons. */
+  public get catalog(): ExtensionCatalog {
+    return this.pluginRegistry.ids().flatMap((id) => {
+      const entry = this.pluginRegistry.get(id)?.manifest.extensions;
+      return entry === undefined ? [] : [entry];
+    });
+  }
+
+  /** The declared failure reasons of every registered plugin, with their classes. Core verify reasons stay held. */
+  public get reasonClasses(): ReasonClasses {
+    return reasonClassesOf(this.pluginRegistry.ids().flatMap((id) => {
+      const entry = this.pluginRegistry.get(id)?.manifest.extensions;
+      return entry === undefined ? [] : [entry];
+    }));
+  }
   /** Interceptors of the plugins active in the current run. Set by the run that owns the session lock. */
   public interceptors: InterceptorChain | undefined;
   /** The lifecycle host of the current run (plugin API 1.5). Set by the run that owns the session lock. */

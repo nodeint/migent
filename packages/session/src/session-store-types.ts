@@ -54,7 +54,7 @@ export interface ExecutionStartInput {
   executionOrder: number | null;
   prompt: string;
   resumesExecutionId?: string | null;
-  kind?: 'verify' | null;
+  kind?: string | null;
   humanInput?: HumanInput | null;
 }
 

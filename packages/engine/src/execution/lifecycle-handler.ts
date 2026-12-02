@@ -135,6 +135,11 @@ async function runCommands(services: CommandsServices, request: CommandsInput): 
   }
 }
 
+/** An unattended execution has no conversation to record, so it cancels as a verify-only execution does. */
+function cancelStyle(input: LifecycleInput): 'role' | 'verify-only' {
+  return input.point === 'stage.unattended' ? 'verify-only' : 'role';
+}
+
 function stepOf(plugin: string, host: LifecycleHost, result: Awaited<ReturnType<LifecycleHost['invoke']>>): LifecycleStep {
   const progressField = host.progressField(plugin);
   if (result.kind === 'directive') {
@@ -168,7 +173,7 @@ async function runStep(
     stage,
     input: {
       stage: stageId,
-      form: 'role',
+      form: input.point === 'stage.unattended' ? 'unattended' : 'role',
       turn: input.turn,
       state: input.pluginState[binding.plugin] ?? null,
       stageArtifactPath: services.artifactName === null
@@ -188,7 +193,7 @@ async function runStep(
     try {
       cancellationSignal().throwIfCancelled();
     } catch (error) {
-      return commitCancelled({ applier: services.applier, context, style: 'role' }, error);
+      return commitCancelled({ applier: services.applier, context, style: cancelStyle(input) }, error);
     }
     throw new Error('The lifecycle handler was cancelled without a cancellation request.');
   }

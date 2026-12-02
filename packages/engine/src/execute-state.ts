@@ -1,8 +1,8 @@
 import path from 'node:path';
 
 import { EXIT_CATALOG, exitCode } from '@nodeint/migent-contracts';
-import type { ExecutionSnapshot, PendingResumeStop, ScheduleState } from '@nodeint/migent-kernel';
-import { ConfigurationError, NextStage, nextStage, NextStageError, pendingResumeStops, Stop } from '@nodeint/migent-kernel';
+import type { ExecutionSnapshot, PendingResumeStop, ReasonClasses, ScheduleState } from '@nodeint/migent-kernel';
+import { ConfigurationError, NextStage, nextStage, NextStageError, pendingResumeStops, reasonClassOf, Stop } from '@nodeint/migent-kernel';
 import { type HumanInput, readParsedEvents } from '@nodeint/migent-session';
 import { isRecord, type WorkflowDocument } from '@nodeint/migent-workflow';
 
@@ -53,6 +53,8 @@ export interface ExecuteResult {
   sessionId: string;
   latestDecision: string | null;
   latestExecutionId: string | null;
+  /** The execution behind a held stop, as the scheduler selected it; absent for any other stop. */
+  stopExecutionId?: string;
   outputs: Record<string, unknown>;
   stages: Record<string, unknown>[];
 }
@@ -75,11 +77,13 @@ export function selectedStage(
 export function resumeInputs(
   workspace: string,
   sessionId: string,
-): { resumes: ReturnType<typeof blockResumes>; pendingResumes: PendingResumeStop[] } {
+  reasonClasses?: ReasonClasses,
+): { resumes: ReturnType<typeof blockResumes>; pendingResumes: PendingResumeStop[]; reasonClasses?: ReasonClasses } {
   const events = readParsedEvents(path.join(workspace, '.migent', 'sessions', sessionId, 'events.jsonl'));
   return {
     resumes: events.map((event) => ({ event: event.event, executionId: event.executionId, data: event.data })),
     pendingResumes: pendingResumeStops(events),
+    ...(reasonClasses === undefined ? {} : { reasonClasses }),
   };
 }
 
@@ -94,13 +98,32 @@ export function blockResumes(
   }));
 }
 
+/** The exit code of a stop reason: a held class's code for a declared reason, else the catalog's own row. */
+function exitOf(stopReason: string, classes: ReasonClasses | undefined): number {
+  if (stopReason === PLUGIN_HOLD_STOP) return exitCode('blocked');
+  const held = reasonClassOf(stopReason, classes);
+  if (held === 'held_conversation') return exitCode('verify_exhausted');
+  if (held === 'held_rerun') return exitCode('verify_failed');
+  return EXECUTE_EXIT_CODES[stopReason] ?? exitCode('config');
+}
+
 export function executeFinal(
   status: Record<string, unknown>,
   stopReason: string,
   stages: Record<string, unknown>[],
 ): ExecuteResult {
+  return executeFinalWith(status, stopReason, { stages });
+}
+
+/** `executeFinal` for a stop reason that may be a declared held reason: its exit comes from the class. */
+export function executeFinalWith(
+  status: Record<string, unknown>,
+  stopReason: string,
+  scope: { stages: Record<string, unknown>[]; classes?: ReasonClasses; stopExecutionId?: string | null },
+): ExecuteResult {
+  const { stages, classes, stopExecutionId } = scope;
   return {
-    code: stopReason === PLUGIN_HOLD_STOP ? exitCode('blocked') : EXECUTE_EXIT_CODES[stopReason] ?? exitCode('config'),
+    code: exitOf(stopReason, classes),
     status: text(status.status),
     stopReason,
     sessionId: text(status.session_id),
@@ -108,6 +131,7 @@ export function executeFinal(
     latestExecutionId: optionalText(status.latest_execution_id),
     outputs: isRecord(status.outputs) ? status.outputs : {},
     stages,
+    ...(typeof stopExecutionId === 'string' && stopExecutionId !== '' ? { stopExecutionId } : {}),
   };
 }
 

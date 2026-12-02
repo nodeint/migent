@@ -41,7 +41,15 @@ export interface PluginFreezeInput {
     config: Record<string, unknown>,
     workflow: Record<string, unknown>,
   ) => PluginResponseResults;
+  /** Evaluates `stagePrompt` (plugin API 1.5) the same way: active contributions by stage and plugin. */
+  readonly stagePrompts?: StagePromptEvaluator;
 }
+
+/** Evaluates `stagePrompt` (plugin API 1.5) of every enabled plugin that has one, by stage and plugin. */
+type StagePromptEvaluator = (
+  config: Record<string, unknown>,
+  workflow: Record<string, unknown>,
+) => Readonly<Record<string, Readonly<Record<string, { readonly title: string; readonly body: string }>>>>;
 
 /** One active `responseContract` result. */
 export interface PluginResponseResult {

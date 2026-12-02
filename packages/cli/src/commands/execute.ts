@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 
+import type { ExtensionCatalog } from '@nodeint/migent-contracts';
 import { AgentToolRunner, DEFAULT_MAX_DISPATCHES, executeNamedWorkflow, type ExecuteResult } from '@nodeint/migent-engine';
 import { ConfigurationError, CORRECTION_FAILURE_REASONS,formatDuration, isSessionStop, log } from '@nodeint/migent-kernel';
 import { FAILURE_FILENAME, formatNextCommand,publishNextSuggestions, SessionStore, watchSnapshot } from '@nodeint/migent-session';
@@ -14,6 +15,7 @@ import { requireCurrentSchema } from '../migrate.js';
 import { runPreflight } from '../preflight.js';
 import { optionalText, text } from '../text.js';
 import { findWorkspace, invocationCwdPath } from '../workspace.js';
+import { heldRerunLine } from './held-rerun.js';
 
 export interface ExecuteWorkflowOptions {
   action: string;
@@ -52,7 +54,7 @@ export async function executeWorkflow(workspace: string, options: ExecuteWorkflo
     },
     runner,
   );
-  printResult(workspace, result);
+  printResult(workspace, result, runner.catalog);
   printResumeHint(workspace, result);
   return result.code;
 }
@@ -137,11 +139,11 @@ function printResumeHint(workspace: string, result: ExecuteResult): void {
 
 const INSPECT_EXIT_CODES = new Set([EXIT_BLOCKED, EXIT_STAGE_FAILED, EXIT_VERIFY, EXIT_QUOTA]);
 
-function printResult(workspace: string, result: ExecuteResult): void {
+function printResult(workspace: string, result: ExecuteResult, catalog: ExtensionCatalog): void {
   // Printed before the completed branch: a retried attempt can fail and still end in a completed session.
   printFailures(workspace, result);
   if (result.status === 'completed' || result.stopReason === 'completed') printCompleted(workspace, result);
-  else printStopped(workspace, result);
+  else printStopped(workspace, result, catalog);
 }
 
 function printFailures(workspace: string, result: ExecuteResult): void {
@@ -164,7 +166,7 @@ function printCompleted(workspace: string, result: ExecuteResult): void {
   for (const next of suggestions.next) log(formatNextCommand(next.argv));
 }
 
-function printStopped(workspace: string, result: ExecuteResult): void {
+function printStopped(workspace: string, result: ExecuteResult, catalog: ExtensionCatalog): void {
   const questions = result.sessionId === '' ? [] : new SessionStore(workspace).questionStages(result.sessionId);
   if (questions.length > 0) log(`questions: migent session show ${result.sessionId}`);
   for (const stage of questions) {
@@ -178,9 +180,8 @@ function printStopped(workspace: string, result: ExecuteResult): void {
     log(`response: executions/${result.latestExecutionId}/response.md`);
   }
   if (result.sessionId !== '') for (const line of questionFileFailures(workspace, result.sessionId)) log(line);
-  if (result.code === EXIT_VERIFY_FAILED && result.latestExecutionId) {
-    log(`verify: executions/${result.latestExecutionId}/turns/01/verify.md`);
-  }
+  const held = result.code === EXIT_VERIFY_FAILED ? heldRerunLine(catalog, result) : null;
+  if (held !== null) log(`${held.label}: executions/${held.executionId}/turns/01/${held.file}`);
 }
 
 /**

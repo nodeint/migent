@@ -4,8 +4,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import type { ExtensionCatalog, PluginRegistry } from '@nodeint/migent-contracts';
-import type { ClientRegistry, ExecutionSnapshot } from '@nodeint/migent-kernel';
-import { ConfigurationError, endsScheduling, log, NextStage, readyStages, runnableNow, schedulableStageIds, Stop, stopReasonFor, utcNow, writeFileAtomic } from '@nodeint/migent-kernel';
+import type { ClientRegistry, ExecutionSnapshot, ReasonClasses } from '@nodeint/migent-kernel';
+import { ConfigurationError, endsScheduling, log, NextStage, readyStages, reasonClassesOf, runnableNow, schedulableStageIds, Stop, stopReasonFor, utcNow, writeFileAtomic } from '@nodeint/migent-kernel';
 import { activatePreparedSession, assertSingleLineTask, bindPriorSessionId, createWorkflowSession, loadFrozenWorkflow, readWorkflowFreeze, recordPluginsFrozen, repairSessionUnlocked, requireLiveWorkflow, requireTaskBody, resolvePriorSessionId, sessionEventLog, SessionLock, SessionStore, warnIfFrozenDrift, WORKFLOW_FREEZE_FILE, writeWorkflowFreeze } from '@nodeint/migent-session';
 import { isWorkflowV2, loadNamedWorkflow, type WorkflowDocument } from '@nodeint/migent-workflow';
 
@@ -253,16 +253,22 @@ export async function openExecuteSession(
     const created = await createExecuteSession(workspace, request, creation);
     if ('code' in created) return { kind: 'final', result: created };
     const { sessionId, workflow } = created;
-    const plugins = selectSessionPlugins(workspace, sessionId, {
-    pluginRegistry, registry, extensions: request.extensions,
-  });
+    const selection = { pluginRegistry, registry, extensions: request.extensions };
+    const plugins = selectSessionPlugins(workspace, sessionId, selection);
     opened = { sessionId, workflow, workflowId: workflow.id, plugins, started: true, ...UNCHANGED_REPLY };
   }
   const { sessionId, workflow, workflowId } = opened;
-  const session = { store, sessionId, stageId, opened: workflow, workflowId };
+  const session = { store, sessionId, stageId, opened: workflow, workflowId, pluginRegistry };
   const prepared = prepareSessionWorkflow(workspace, request, session);
-  const { stageReply, resumeCancelled, reopenLatestCancelled, plugins, started } = opened;
-  return { kind: 'ready', sessionId, workflow: prepared, workflowId, stageReply, resumeCancelled, reopenLatestCancelled, plugins, started };
+  return { ...opened, kind: 'ready', workflow: prepared };
+}
+
+/** The failure reason classes the registered plugins declare, on top of the core verify reasons. */
+function declaredReasonClasses(pluginRegistry: PluginRegistry): ReasonClasses {
+  return reasonClassesOf(pluginRegistry.ids().flatMap((id) => {
+    const entry = pluginRegistry.get(id)?.manifest.extensions;
+    return entry === undefined ? [] : [entry];
+  }));
 }
 
 /** The plugins a session runs with, selected before any dispatch. */
@@ -488,16 +494,17 @@ function prepareSessionWorkflow(
     stageId: string | null;
     opened: WorkflowDocument | null;
     workflowId: string;
+    pluginRegistry: PluginRegistry;
   },
 ): WorkflowDocument {
-  const { store, sessionId, stageId, opened, workflowId } = session;
+  const { store, sessionId, stageId, opened, workflowId, pluginRegistry } = session;
   let workflow = opened;
   const load = request.extensions === undefined ? {} : { extensions: request.extensions };
   const frozenDocument = loadFrozenWorkflow(path.join(workspace, '.migent', 'sessions', sessionId), load);
   if (frozenDocument) workflow = frozenDocument;
   else if (workflow === null) workflow = loadNamedWorkflow(workspace, workflowId, load);
   if (request.resetRevisions) resetRevisionsIfStartable(workspace, store, { sessionId, workflow });
-  if (request.continueFailed) store.markFailedResumes(sessionId, stageId);
+  if (request.continueFailed) store.markFailedResumes(sessionId, stageId, declaredReasonClasses(pluginRegistry));
   return workflow;
 }
 

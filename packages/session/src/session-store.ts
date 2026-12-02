@@ -129,8 +129,13 @@ export class SessionStore extends SessionStoreResume {
 
   /** Start a verify-only execution. It has no prompt and no provider conversation. */
   public openVerifyExecution(sessionId: string, stageId: string): ExecutionContext {
+    return this.openUnattendedExecution(sessionId, stageId, 'verify');
+  }
+
+  /** Start an unattended execution of the declared `kind`. It has no prompt, client, model, or conversation. */
+  public openUnattendedExecution(sessionId: string, stageId: string, kind: string): ExecutionContext {
     this.ensureSessionIsRunnable(sessionId);
-    return this.createExecution({ client: '', model: '', options: {}, sessionId, stageId, stageAttempt: null, executionOrder: null, prompt: '', kind: 'verify' });
+    return this.createExecution({ client: '', model: '', options: {}, sessionId, stageId, stageAttempt: null, executionOrder: null, prompt: '', kind });
   }
 
   public clearVerifyTurn(context: ExecutionContext): void {
@@ -409,7 +414,7 @@ export class SessionStore extends SessionStoreResume {
       pendingResumes: readPendingResumes(sessionDirectory),
     });
     writeJsonAtomic(filePath, metadata);
-    if (status === 'failed') writeFailureReport(context, metadata, error ?? storedError);
+    if (status === 'failed') writeFailureReport(context, metadata, { error: error ?? storedError, catalog: this.catalog });
     this.finishExecutionSave({
       context,
       sessionDirectory,
@@ -535,6 +540,7 @@ export class SessionStore extends SessionStoreResume {
       record.status = 'failed';
       this.save(record, context);
     }
+    // Only the core verify-only kind records a held rerun; another kind fails with no reason and no hold.
     const extra = metadata.kind === 'verify' ? { failure_reason: 'verify_failed' } : null;
     this.saveExecution(context, record, { status: 'failed', error, locked, extra });
   }
@@ -551,11 +557,10 @@ export class SessionStore extends SessionStoreResume {
     const context = openExecutionDirectory(sessionDirectory, resolvedSession, executionId);
     const { directory } = context;
     createSessionFiles(context);
-    const verifyOnly = kind === 'verify';
-    if (!verifyOnly) writeFileAtomic(path.join(directory, 'prompt.md'), prompt);
+    if (kind === null) writeFileAtomic(path.join(directory, 'prompt.md'), prompt);
     // Before execution.json: an execution whose prompt carries human input always has its input.json.
     if (input.humanInput) writeExecutionInput(context, stageId, input.humanInput);
-    const start = { order, stageId, attempt, verifyOnly, client, model, options, resumesExecutionId };
+    const start = { order, stageId, attempt, kind, client, model, options, resumesExecutionId };
     writeStartedExecution(context, start);
     sessionEventLog.commit(this.workspace, sessionDirectory);
     return context;

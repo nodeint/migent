@@ -4,7 +4,7 @@ import { exitCode } from '@nodeint/migent-contracts';
 import { CancellationRequested, raiseCancellation, resetCancellation } from '@nodeint/migent-kernel';
 import { ConfigurationError, OutputsMissing } from '@nodeint/migent-kernel';
 import { endsScheduling, exitFor, log, stageStopStatus, stopReasonFor } from '@nodeint/migent-kernel';
-import { VERIFY_EXHAUSTED, VERIFY_FAILED } from '@nodeint/migent-kernel';
+import { type ReasonClasses, reasonClassOf } from '@nodeint/migent-kernel';
 import { clearInFlightExecutions, isSessionLockLost, SessionLockHeldError, SessionStore } from '@nodeint/migent-session';
 import { isRoleStage, isWorkflowV2, type WorkflowDocument } from '@nodeint/migent-workflow';
 
@@ -13,6 +13,7 @@ import {
   assertStageDispatchable,
   dispatchExecuteStage,
   executeFinal,
+  executeFinalWith,
   type ExecuteResult,
   type ExecuteRun,
   PendingStageReply,
@@ -20,13 +21,14 @@ import {
   text,
 } from './dispatch.js';
 import { runExecuteLoop, runExecuteOnce, startTracked, trackDispatch } from './execute-loop.js';
-import { verifyOnlyExecution } from './execute-reply.js';
+import { unattendedExecutionKind } from './execute-reply.js';
 import { type ExecuteRequest, HeldSession, openExecuteSession } from './execute-session.js';
 import { PLUGIN_HOLD_STOP } from './execute-state.js';
 import { logHostProblem, type PluginHost } from './plugin-host/dispatch.js';
 import { holdsPending } from './plugin-host/holds.js';
 import { withPluginScope } from './plugin-host/scope.js';
 import { judgeCancelled } from './resume-reopen.js';
+import { runUnattendedStage } from './unattended.js';
 import { runVerifyOnlyStage } from './verify-only.js';
 
 export type { ExecuteResult } from './dispatch.js';
@@ -192,21 +194,40 @@ async function sendStageReply(run: ExecuteRun): Promise<Record<string, unknown>[
   ];
 }
 
+// A reply that ended in a held conversation stops the run when the workflow is not a version 2 pool or is scoped.
+function heldReplyStop(
+  run: ExecuteRun,
+  replyResult: Record<string, unknown> | undefined,
+  scope: { singleStage: boolean; stageJsons: Record<string, unknown>[] },
+): ExecuteResult | null {
+  const classes = run.runner.reasonClasses;
+  const reason = text(replyResult?.failure_reason);
+  if (reasonClassOf(reason, classes) !== 'held_conversation') return null;
+  if (isWorkflowV2(run.workflow) && !scope.singleStage) return null;
+  return executeFinalWith(run.store.readSessionStatus(run.sessionId), reason, {
+    stages: scope.stageJsons, classes, stopExecutionId: text(replyResult?.execution_id),
+  });
+}
+
+/** The stage whose reply ended in a held conversation: it does not take a repair turn again in this run. */
+function heldReplyStages(run: ExecuteRun, replyResult: Record<string, unknown> | undefined): string[] {
+  const held = reasonClassOf(text(replyResult?.failure_reason), run.runner.reasonClasses) === 'held_conversation';
+  return held && run.reply !== null ? [run.reply.stageId] : [];
+}
+
 // Stops after a sent reply when the run is scoped to it, else dispatches onward.
 async function continueAfterReply(
   run: ExecuteRun,
   limits: { stageId: string | null; once: boolean; maxDispatches: number | null; resumeTarget?: boolean },
   stageJsons: Record<string, unknown>[],
 ): Promise<ExecuteResult> {
-  const { store, workflow, sessionId, reply: stageReply } = run;
+  const { store, sessionId, reply: stageReply } = run;
   const { stageId, once, maxDispatches } = limits;
   const singleStage = once || stageId !== null;
   const replySent = stageReply !== null && stageReply.consumed;
   const replyResult = replySent ? stageJsons[0] : undefined;
-  const replyExhausted = replyResult?.failure_reason === VERIFY_EXHAUSTED;
-  if (replyExhausted && (!isWorkflowV2(workflow) || singleStage)) {
-    return executeFinal(store.readSessionStatus(sessionId), VERIFY_EXHAUSTED, stageJsons);
-  }
+  const held = heldReplyStop(run, replyResult, { singleStage, stageJsons });
+  if (held !== null) return held;
   if (replySent && singleStage) {
     return replyStopResult(store.readSessionStatus(sessionId), replyResult, stageJsons);
   }
@@ -215,7 +236,7 @@ async function continueAfterReply(
     : await runExecuteLoop(run, {
         maxDispatches,
         alreadyDispatched: replySent ? 1 : 0,
-        verifyTriedSeed: replyExhausted && stageReply !== null ? [stageReply.stageId] : [],
+        verifyTriedSeed: heldReplyStages(run, replyResult),
         verifyOnlyTriedSeed: [],
       });
   if (stageJsons.length > 0) continued.stages = [...stageJsons, ...continued.stages];
@@ -351,7 +372,8 @@ async function resumeReopenedExecutions(
   }
   const continued = await continueReopened(run, reopened);
   stageJsons.push(...logReopenedFinishes(run, reopened, continued));
-  const stopped = reopenedStopResult(store.readSessionStatus(sessionId), limits, { continued, stageJsons });
+  const classes = run.runner.reasonClasses;
+  const stopped = reopenedStopResult(store.readSessionStatus(sessionId), limits, { continued, stageJsons, classes });
   if (stopped !== null) return stopped;
   if (reopenLatestCancelled) return null;
   return await dispatchAfterReopen(run, limits.maxDispatches, { reopened, continued, stageJsons });
@@ -382,16 +404,20 @@ async function dispatchFreshAttempts(
 function reopenedStopResult(
   status: Record<string, unknown>,
   limits: ReopenLimits,
-  finished: { continued: readonly RunResult[]; stageJsons: Record<string, unknown>[] },
+  finished: { continued: readonly RunResult[]; stageJsons: Record<string, unknown>[]; classes?: ReasonClasses },
 ): ExecuteResult | null {
   const { continued, stageJsons } = finished;
   const singleStage = limits.once || limits.stageId !== null;
   const after = text(status.status);
-  if (continued.some((item) => item.failure_reason === VERIFY_FAILED)) {
-    return executeFinal(status, VERIFY_FAILED, stageJsons);
-  }
-  if (continued.some((item) => item.failure_reason === VERIFY_EXHAUSTED)) {
-    return executeFinal(status, VERIFY_EXHAUSTED, stageJsons);
+  const { classes } = finished;
+  // A held rerun outranks a held conversation, as in the stop order.
+  const heldOf = (kind: 'held_rerun' | 'held_conversation') =>
+    continued.find((item) => reasonClassOf(item.failure_reason, classes) === kind);
+  const held = heldOf('held_rerun') ?? heldOf('held_conversation');
+  if (held !== undefined) {
+    return executeFinalWith(status, held.failure_reason, {
+      stages: stageJsons, classes, stopExecutionId: held.execution_id,
+    });
   }
   if (continued.some((item) => item.failure_kind === 'quota') && singleStage) {
     return executeFinal(status, 'quota', stageJsons);
@@ -419,11 +445,12 @@ async function dispatchAfterReopen(
   const rest = await runExecuteLoop(run, {
     maxDispatches,
     alreadyDispatched: stageReply !== null && stageReply.consumed ? 1 : 0,
-    verifyTriedSeed: stageJsons[0]?.failure_reason === VERIFY_EXHAUSTED && stageReply !== null ? [
+    verifyTriedSeed: reasonClassOf(text(stageJsons[0]?.failure_reason), run.runner.reasonClasses) === 'held_conversation'
+      && stageReply !== null ? [
       stageReply.stageId,
     ] : [],
     verifyOnlyTriedSeed: reopened
-      .filter((item, index) => continued[index]?.failure_reason === VERIFY_FAILED)
+      .filter((item, index) => reasonClassOf(continued[index]?.failure_reason, run.runner.reasonClasses) === 'held_rerun')
       .map((item) => item.stageId),
   });
   rest.stages = [...stageJsons, ...rest.stages];
@@ -452,8 +479,15 @@ function continueReopenedExecution(
   item: { executionId: string; stageId: string },
 ): Promise<RunResult> {
   const { workspace, workflow, sessionId, runner: activeRunner } = run;
-  if (!verifyOnlyExecution(workspace, sessionId, item.executionId)) {
-    return activeRunner.continueCancelled(workspace, sessionId, item.executionId);
+  const kind = unattendedExecutionKind(workspace, sessionId, item.executionId);
+  if (kind === null) return activeRunner.continueCancelled(workspace, sessionId, item.executionId);
+  if (kind !== 'verify') {
+    return runUnattendedStage({
+      workspace, sessionId, stage: unattendedStage(workflow, item.stageId), kind,
+      verifyRunner: activeRunner.verifyRunner, lifecycle: activeRunner.lifecycle, clients: activeRunner.registry,
+      ...(activeRunner.interceptors === undefined ? {} : { interceptors: activeRunner.interceptors }),
+      executionId: item.executionId,
+    });
   }
   return runVerifyOnlyStage({
     workspace,
@@ -478,7 +512,7 @@ function logReopenedFinishes(
     const item = reopened[index];
     const result = continued[index];
     const outcome =
-      result.failure_reason === VERIFY_FAILED
+      reasonClassOf(result.failure_reason, run.runner.reasonClasses) === 'held_rerun'
         ? 'verify_failed'
         : result.outcome_status ||
           (result.failure_reason || result.failure_kind || result.execution_status === 'failed'
@@ -494,6 +528,12 @@ function logReopenedFinishes(
     stageJsons.push(runResultJson(result));
   }
   return stageJsons;
+}
+
+function unattendedStage(workflow: WorkflowDocument, stageId: string) {
+  const stage = workflow.stages[stageId];
+  if (stage === undefined) throw new ConfigurationError(`Stage ${stageId} was not found.`);
+  return stage;
 }
 
 function verifyOnlyStage(workflow: WorkflowDocument, stageId: string) {

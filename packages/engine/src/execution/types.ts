@@ -95,7 +95,7 @@ export type VerifyInput = {
 
 /** One lifecycle chain: every plugin whose trigger key is set for the point, in chain order. */
 export type LifecycleInput = {
-  readonly point: 'execution.starting' | 'outcome.proposed';
+  readonly point: 'execution.starting' | 'outcome.proposed' | 'stage.unattended';
   readonly turn: number;
   /** Position in the chain; one invocation runs one plugin, so each directive is committed before the next runs. */
   readonly index: number;

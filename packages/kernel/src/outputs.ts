@@ -35,6 +35,8 @@ export interface ExecutionSnapshot {
   outcomeDecision: string | null;
   failureReason?: string | null;
   verifyReport?: string | null;
+  /** The text a plugin stored on a held-conversation failure, sent when the stage resumes. */
+  resumePrompt?: string | null;
   /** Stored response extension payloads by plugin id; absent when the execution has none. */
   responseExtensions?: Readonly<Record<string, unknown>>;
 }

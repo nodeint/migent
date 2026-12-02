@@ -10,6 +10,8 @@ import { corrupt } from './freeze-corrupt.js';
 export interface FrozenExtensionRecord {
   readonly version: number;
   readonly keys: Readonly<Record<ExtensionLevel, readonly string[]>>;
+  /** The entry's unattended declaration at freeze time; absent when it declared none. */
+  readonly unattended?: { readonly trigger: string; readonly execution_kind: string };
 }
 
 /** The extension data of one freeze, read from the freeze alone. Empty for a freeze written without any. */
@@ -21,6 +23,12 @@ export interface FrozenExtensions {
   /** `role_extensions`: the claimed keys of each role, by owner. */
   readonly roles: Readonly<Record<string, ExtensionValues>>;
 }
+
+/**
+ * The owner key under `targets.<stage>.extensions` that holds the frozen stage prompts by plugin id. Plugin ids
+ * match `[a-z][a-z0-9_]*`, so this owner never collides with a plugin's agent keys, whatever they are named.
+ */
+export const STAGE_PROMPTS_OWNER = '$stage_prompts';
 
 type KeyLists = Record<ExtensionLevel, string[]>;
 type FieldSchema = NonNullable<PluginExtension['fields'][ExtensionLevel]>;
@@ -59,7 +67,9 @@ export function freezeExtensionKeys(
     };
     // Written only when non-empty, so a freeze without response contracts keeps its bytes.
     if (responseOwners.includes(entry.plugin)) keys.response = [entry.plugin];
-    records[entry.plugin] = { version: entry.version, keys };
+    records[entry.plugin] = {
+      version: entry.version, keys, ...(entry.unattended === undefined ? {} : { unattended: { ...entry.unattended } }),
+    };
   }
   const roleExtensions = Object.fromEntries(
     Object.entries(roleTargets).filter(([, target]) => hasKeys(target.roleExtensions)).map(
@@ -100,7 +110,18 @@ function readRecord(plugin: string, raw: unknown, filePath: string): FrozenExten
   const keys = Object.fromEntries(
     EXTENSION_LEVELS.map((level) => [level, readKeyList(raw.keys && (raw.keys as Record<string, unknown>)[level], `${where}.keys.${level}`, filePath)]),
   ) as Record<ExtensionLevel, string[]>;
-  return { version, keys };
+  const unattended = readUnattended(raw.unattended, where, filePath);
+  return unattended === undefined ? { version, keys } : { version, keys, unattended };
+}
+
+function readUnattended(raw: unknown, where: string, filePath: string): FrozenExtensionRecord['unattended'] {
+  if (raw === undefined) return undefined;
+  const text = (value: unknown): value is string => typeof value === 'string' && value.trim() !== '';
+  if (!isRecord(raw) || Object.keys(raw).some((key) => key !== 'trigger' && key !== 'execution_kind')
+    || !text(raw.trigger) || !text(raw.execution_kind)) {
+    throw corrupt(filePath, `${where}.unattended must be a mapping of trigger and execution_kind strings`);
+  }
+  return { trigger: raw.trigger, execution_kind: raw.execution_kind };
 }
 
 /** A mapping of owner to claimed keys. Values are checked for mapping shape only, never against a schema. */
@@ -112,6 +133,11 @@ function readGroups(value: unknown, where: string, filePath: string): ExtensionV
     groups[owner] = { ...keys };
   }
   return groups;
+}
+
+/** The agent keys of a target's extensions: the frozen stage prompts live under their own owner, read separately. */
+function withoutStagePrompts(groups: ExtensionValues): ExtensionValues {
+  return Object.fromEntries(Object.entries(groups).filter(([owner]) => owner !== STAGE_PROMPTS_OWNER));
 }
 
 function readGroupsByName(value: unknown, where: string, filePath: string): Record<string, ExtensionValues> {
@@ -131,7 +157,7 @@ export function readFrozenExtensions(parsed: Record<string, unknown>, filePath: 
   if (isRecord(parsed.targets)) {
     for (const [stageId, raw] of Object.entries(parsed.targets)) {
       if (!isRecord(raw) || raw.extensions === undefined) continue;
-      targets[stageId] = readGroups(raw.extensions, `targets.${stageId}.extensions`, filePath);
+      targets[stageId] = withoutStagePrompts(readGroups(raw.extensions, `targets.${stageId}.extensions`, filePath));
     }
   }
   return { records, targets, roles: readGroupsByName(parsed.role_extensions, 'role_extensions', filePath) };
@@ -183,5 +209,6 @@ function recordedEntry(plugin: string, record: FrozenExtensionRecord, current: E
   const owner = current.find((entry) => entry.plugin === plugin);
   const matched = owner?.version === record.version ? owner : undefined;
   const rules = matched?.rules === undefined ? {} : { rules: matched.rules, diagnostics: matched.diagnostics };
-  return { plugin, version: record.version, fields: recordedFields(record, matched), ...rules };
+  const unattended = record.unattended === undefined ? {} : { unattended: { ...record.unattended } };
+  return { plugin, version: record.version, fields: recordedFields(record, matched), ...unattended, ...rules };
 }

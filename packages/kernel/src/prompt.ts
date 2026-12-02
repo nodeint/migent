@@ -1,6 +1,7 @@
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 
+import { type ExtensionCatalog, PLUGIN_EXTENSIONS } from '@nodeint/migent-contracts';
 import { buildStageReplyPrompt, prependRoleInstructions, renderStageContinue, renderStageStart, renderVerifyRepair } from '@nodeint/migent-prompts';
 import { isRecord } from '@nodeint/migent-workflow';
 import { allStageArtifacts, isRoleStage, isWorkflowV2, routeListsStage, stageArtifactsFor, type StageSpec, VERIFY_ARTIFACT, type WorkflowDocument } from '@nodeint/migent-workflow';
@@ -18,6 +19,10 @@ export function buildStagePrompt(input: {
   priorSessionId?: string | null;
   priorOutputs?: Readonly<Record<string, unknown>> | null;
   roleInstructions?: readonly string[] | null;
+  /** The catalog the report labels come from; the live one by default. */
+  catalog?: ExtensionCatalog;
+  /** The stage's frozen plugin sections, in chain order. Never evaluated here. */
+  contributions?: readonly { title: string; body: string }[];
 }): string {
   const stage = input.workflow.stages[input.stageId];
   if (stage === undefined) throw new Error(`Stage is not declared: ${input.stageId}.`);
@@ -31,6 +36,7 @@ export function buildStagePrompt(input: {
     stage,
     roleInstructions: input.roleInstructions ?? [],
     constraints: input.workflow.constraints,
+    contributions: input.contributions ?? [],
     ...continuationContext(input, stage.dependsOn),
     prior: priorResultContext(input, declaredArtifactIds(input.workflow)),
   });
@@ -46,6 +52,7 @@ export function buildStageResumePrompt(input: {
   workspace: string;
   taskFile?: string | null;
   sessionDirectory?: string | null;
+  catalog?: ExtensionCatalog;
 }): string {
   const stage = input.workflow.stages[input.stageId];
   if (stage === undefined) throw new Error(`Stage is not declared: ${input.stageId}.`);
@@ -60,12 +67,15 @@ export function buildStageResumePrompt(input: {
 }
 
 function continuationContext(
-  input: { workflow: WorkflowDocument; stageId: string; snapshots: readonly ExecutionSnapshot[]; workspace: string },
+  input: {
+    workflow: WorkflowDocument; stageId: string; snapshots: readonly ExecutionSnapshot[]; workspace: string;
+    catalog?: ExtensionCatalog;
+  },
   dependsOn: readonly string[],
 ) {
   return {
     upstream: upstreamArtifacts(input, dependsOn),
-    routed: routedResultContext(input.workflow, input.stageId, input.snapshots),
+    routed: routedResultContext({ ...input, catalog: input.catalog ?? PLUGIN_EXTENSIONS }),
     blocked: previousBlockedAttempt(input.stageId, input.snapshots),
     failed: previousFailedAttempt(input.stageId, input.snapshots),
   };
@@ -89,27 +99,34 @@ export function buildVerifyRepairPrompt(
 function dependencyLines(
   dep: StageSpec,
   snapshot: ExecutionSnapshot,
-  flags: { v7: boolean; updated: boolean },
+  flags: { v7: boolean; updated: boolean; catalog: ExtensionCatalog },
 ): UpstreamLine[] {
-  const { v7, updated } = flags;
+  const { v7, updated, catalog } = flags;
   const lines: UpstreamLine[] = [];
   for (const artifact of producedArtifacts(dep, snapshot, v7)) {
     const artifactPath = resolvePath(path.join(snapshot.artifactDirectory, artifact.file));
     if (v7 && !nonemptyArtifact(artifactPath)) continue;
-    lines.push({ stageId: dep.id, path: artifactPath, verify: false, description: artifact.description, updated });
+    const { description } = artifact;
+    lines.push({ stageId: dep.id, path: artifactPath, verify: false, label: null, description, updated });
   }
   if (dep.verify.length > 0) {
     const reportPath = resolvePath(path.join(snapshot.artifactDirectory, VERIFY_ARTIFACT));
-    lines.push({ stageId: dep.id, path: reportPath, verify: true, description: null, updated });
+    lines.push({ stageId: dep.id, path: reportPath, verify: true, label: null, description: null, updated });
+  }
+  const declared = upstreamDeclared(dep, catalog);
+  if (declared !== null) {
+    const reportPath = resolvePath(path.join(snapshot.artifactDirectory, declared.file));
+    lines.push({ stageId: dep.id, path: reportPath, verify: false, label: declared.label, description: null, updated });
   }
   return lines;
 }
 
 function upstreamArtifacts(
-  input: { workflow: WorkflowDocument; snapshots: readonly ExecutionSnapshot[]; stageId: string },
+  input: RoutingInput & { catalog?: ExtensionCatalog },
   dependsOn: readonly string[],
 ): UpstreamLine[] {
   const { workflow, snapshots, stageId } = input;
+  const catalog = input.catalog ?? PLUGIN_EXTENSIONS;
   const v7 = isArtifactSchema(workflow);
   const complete = v7 ? currentCompleteByStage(workflow, snapshots) : latestCompleteByStage(snapshots);
   const ownOrder = complete[stageId]?.executionOrder ?? 0; // 0: first visit, nothing counts as updated
@@ -118,15 +135,38 @@ function upstreamArtifacts(
     const dep = workflow.stages[depId];
     const snapshot = complete[depId];
     if (dep === undefined || snapshot === undefined) continue;
-    lines.push(...dependencyLines(dep, snapshot, { v7, updated: ownOrder > 0 && snapshot.executionOrder > ownOrder }));
+    const updated = ownOrder > 0 && snapshot.executionOrder > ownOrder;
+    lines.push(...dependencyLines(dep, snapshot, { v7, updated, catalog }));
   }
   return lines;
+}
+
+/**
+ * The report file and label an entry declares for a stage whose trigger key is set. The legacy `verify` list keeps
+ * its core line, so a declared label only applies to stages the core does not already list.
+ */
+function upstreamDeclared(stage: StageSpec, catalog: ExtensionCatalog): { file: string; label: string } | null {
+  for (const entry of catalog) {
+    const report = entry.files?.report?.file;
+    const label = entry.files?.upstream_label;
+    if (report === undefined || label === undefined) continue;
+    const key = triggerKeyOf(entry);
+    const value = key === undefined ? undefined : stage.extensions?.[entry.plugin]?.[key];
+    if (value !== undefined && value !== null) return { file: report, label };
+  }
+  return null;
+}
+
+function triggerKeyOf(entry: ExtensionCatalog[number]): string | undefined {
+  const { unattended, triggers } = entry;
+  return unattended?.trigger ?? triggers?.['outcome.proposed'] ?? triggers?.['execution.starting'];
 }
 
 interface UpstreamLine {
   stageId: string;
   path: string;
   verify: boolean;
+  label: string | null;
   description: string | null;
   updated: boolean;
 }
@@ -142,7 +182,13 @@ interface RoutingInput {
   stageId: string;
 }
 
-type RoutedArtifact = { stageId: string; path: string; verify: boolean; description: string | null };
+type RoutedArtifact = {
+  stageId: string;
+  path: string;
+  verify: boolean;
+  label: string | null;
+  description: string | null;
+};
 
 /** Schema 1 routing: the latest completion after the previous visit whose decision routes here. */
 function legacyRoutedSnapshots(input: RoutingInput, previousOrder: number): readonly ExecutionSnapshot[] {
@@ -179,12 +225,12 @@ function previousStageArtifacts(
     .filter((file) => (v7 ? nonemptyArtifact(file) : isFile(file)));
 }
 
-function routerArtifacts(router: StageSpec, decision: ExecutionSnapshot): RoutedArtifact[] {
+function routerArtifacts(router: StageSpec, decision: ExecutionSnapshot, catalog: ExtensionCatalog): RoutedArtifact[] {
   const lines: RoutedArtifact[] = [];
   for (const item of stageArtifactsFor(router, decision.outcomeDecision)) {
     const file = resolvePath(path.join(decision.artifactDirectory, item.file));
     if (nonemptyArtifact(file)) {
-      lines.push({ stageId: router.id, path: file, verify: false, description: item.description });
+      lines.push({ stageId: router.id, path: file, verify: false, label: null, description: item.description });
     }
   }
   if (router.verify.length > 0) {
@@ -192,6 +238,17 @@ function routerArtifacts(router: StageSpec, decision: ExecutionSnapshot): Routed
       stageId: router.id,
       path: resolvePath(path.join(decision.artifactDirectory, VERIFY_ARTIFACT)),
       verify: true,
+      label: null,
+      description: null,
+    });
+  }
+  const declared = upstreamDeclared(router, catalog);
+  if (declared !== null) {
+    lines.push({
+      stageId: router.id,
+      path: resolvePath(path.join(decision.artifactDirectory, declared.file)),
+      verify: false,
+      label: declared.label,
       description: null,
     });
   }
@@ -200,21 +257,22 @@ function routerArtifacts(router: StageSpec, decision: ExecutionSnapshot): Routed
 
 /** Schema 7: the routers' artifacts reach the destination under the same rule as dependents. */
 function routedArtifactLines(
-  workflow: WorkflowDocument,
-  own: StageSpec | undefined,
+  input: { workflow: WorkflowDocument; own: StageSpec | undefined; catalog: ExtensionCatalog },
   routed: readonly ExecutionSnapshot[],
 ): RoutedArtifact[] {
+  const { workflow, own, catalog } = input;
   const seen = new Set<string>(own?.dependsOn ?? []);
   const lines: RoutedArtifact[] = [];
   for (const decision of routed) {
     const router = workflow.stages[decision.stageId];
     if (router === undefined || seen.has(router.id)) continue;
-    lines.push(...routerArtifacts(router, decision));
+    lines.push(...routerArtifacts(router, decision, catalog));
   }
   return lines;
 }
 
-function routedResultContext(workflow: WorkflowDocument, stageId: string, snapshots: readonly ExecutionSnapshot[]) {
+function routedResultContext(input: RoutingInput & { catalog: ExtensionCatalog }) {
+  const { workflow, stageId, snapshots, catalog } = input;
   const v7 = isArtifactSchema(workflow);
   // Schema 7 never reads a completion that a later skip superseded.
   const complete = v7
@@ -226,7 +284,7 @@ function routedResultContext(workflow: WorkflowDocument, stageId: string, snapsh
   const decisions = routed.map(routedDecision);
   const own = workflow.stages[stageId];
   const previousArtifacts = previousStageArtifacts(own, previous, v7);
-  const routedArtifacts = v7 ? routedArtifactLines(workflow, own, routed) : [];
+  const routedArtifacts = v7 ? routedArtifactLines({ workflow, own, catalog }, routed) : [];
   return {
     decisions,
     stageId,

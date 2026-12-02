@@ -4,6 +4,7 @@ import { ConfigurationError, enforcedExtensionIssues, pluginEntryIssues, pluginV
 import type { PluginFreezeInput, PluginsFrozenEntries } from '@nodeint/migent-session';
 
 import { evaluateResponseContracts } from './response-contracts.js';
+import { evaluateStagePrompts } from './stage-prompts.js';
 
 /** An enabled entry: anything but a mapping with `enabled: false`. A non-mapping counts as enabled and invalid. */
 export function isEnabledEntry(entry: unknown): boolean {
@@ -72,6 +73,7 @@ export function pluginFreezeInput(registry: PluginRegistry, clients: ClientRegis
     },
     withDefaults: (config) => withDefaultEntries(config, registry),
     responseContracts: (config, workflow) => evaluateResponseContracts(registry, config, workflow),
+    stagePrompts: (config, workflow) => evaluateStagePrompts(registry, config, workflow),
     snapshot: (config, workflow) => {
       assertPluginsValid(config, registry, { workflow, clients });
       const plugins = config.plugins as Record<string, unknown>;

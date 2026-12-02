@@ -8,11 +8,11 @@ import { isRecord } from '@nodeint/migent-workflow';
 
 import { PendingStageReply } from './dispatch.js';
 
-export function verifyOnlyExecution(workspace: string, sessionId: string, executionId: string): boolean {
+export function unattendedExecutionKind(workspace: string, sessionId: string, executionId: string): string | null {
   const context = new SessionStore(workspace).executionContext(sessionId, executionId);
-  if (context === null) return false;
+  if (context === null) return null;
   const metadata = JSON.parse(readFileSync(path.join(context.directory, 'execution.json'), 'utf8')) as unknown;
-  return isRecord(metadata) && metadata.kind === 'verify';
+  return isRecord(metadata) && typeof metadata.kind === 'string' && metadata.kind !== '' ? metadata.kind : null;
 }
 
 /** What the reply step decides before the session starts or resumes. */
@@ -101,9 +101,9 @@ function applyExplicitReply(
     return { stageReply: new PendingStageReply(target, saved.formatted, answersInput(saved)), sessionStatus: 'active' };
   }
   if (cancelledTarget) {
-    if (verifyOnlyExecution(workspace, sessionId, cancelledTarget.executionId)) {
+    if (unattendedExecutionKind(workspace, sessionId, cancelledTarget.executionId) !== null) {
       throw new ConfigurationError(
-        `Stage ${target} has no agent to reply to. Omit --reply to run its verify list again.`,
+        `Stage ${target} has no agent to reply to. Omit --reply to run it again.`,
       );
     }
     store.supersedeCancelled(sessionId, target, { text: replyText, origin: 'human' });

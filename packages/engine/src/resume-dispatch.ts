@@ -28,7 +28,8 @@ export async function gateStageResume(
   const { workspace, workflow, sessionId, runner } = run;
   const { stageId, freeze } = stage;
   if (freeze === null) return NO_GATE;
-  const sourceExecutionId = source.executionId ?? dispatchResumeExecution(workspace, workflow, { sessionId, stageId });
+  const sourceExecutionId = source.executionId
+    ?? dispatchResumeExecution(workspace, workflow, { sessionId, stageId, classes: runner.reasonClasses });
   if (!sourceExecutionId) return NO_GATE;
   const { client, model } = frozenStageTarget(freeze, stageId);
   const { verdict } = await gateResume({
@@ -81,15 +82,23 @@ export function freshStagePrompt(
   const parts = [buildStagePrompt(promptInput)];
   const { answers } = stage;
   if (stageReply !== null) parts.push(buildStageReplyPrompt(stageReply.text, { answers, interrupted: false }));
-  if (exhausted?.verifyReport) {
-    const { maxVerify } = stage.stageSpec;
-    parts.push(
-      buildVerifyRepairPrompt(
-        readFileSync(exhausted.verifyReport, 'utf8'),
-        { red: maxVerify, maxVerify, artifactPath: null },
-        { taskFile: frozen.taskFile, sessionDirectory: frozen.sessionDirectory },
-      ),
-    );
-  }
+  const repair = repairPrompt(exhausted, stage.stageSpec, frozen);
+  if (repair !== null) parts.push(repair);
   return { turn: 'start', prompt: parts.join('\n\n') };
+}
+
+/** The prompt a held conversation resumes with: its stored `resume_prompt`, else the verify repair prompt. */
+export function repairPrompt(
+  exhausted: ReturnType<typeof verifyExhaustedExecution>,
+  stageSpec: RoleStageSpec,
+  frozen: ReturnType<typeof freezeSessionTask>,
+): string | null {
+  if (exhausted?.resumePrompt !== undefined && exhausted.resumePrompt !== null) return exhausted.resumePrompt;
+  if (!exhausted?.verifyReport) return null;
+  const { maxVerify } = stageSpec;
+  return buildVerifyRepairPrompt(
+    readFileSync(exhausted.verifyReport, 'utf8'),
+    { red: maxVerify, maxVerify, artifactPath: null },
+    { taskFile: frozen.taskFile, sessionDirectory: frozen.sessionDirectory },
+  );
 }

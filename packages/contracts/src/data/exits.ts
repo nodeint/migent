@@ -97,17 +97,17 @@ export const EXIT_CATALOG = [
     code: 6,
     name: 'verify_exhausted',
     descriptions: {
-      run: 'when verify fails max_verify times. The session stays active.',
-      run_once: 'when verify fails max_verify times. The session stays active.',
-      role_run: 'when a cancelled role session reopened more than one execution and one exhausted verify.',
+      run: 'when a stage fails with a reason held for its conversation, such as verify exhausted. The session stays active.',
+      run_once: 'when a stage fails with a reason held for its conversation, such as verify exhausted. The session stays active.',
+      role_run: 'when a cancelled role session reopened more than one execution and one failed with a reason held for its conversation.',
     },
   },
   {
     code: 7,
     name: 'verify_failed',
     descriptions: {
-      run: 'when a stage with no role fails verify. The session stays active.',
-      run_once: 'when a stage with no role fails verify. The session stays active.',
+      run: 'when a stage with no role fails with a reason held for rerun, such as a failed verify. The session stays active.',
+      run_once: 'when a stage with no role fails with a reason held for rerun, such as a failed verify. The session stays active.',
     },
   },
   {

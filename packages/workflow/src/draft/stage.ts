@@ -1,7 +1,7 @@
 import type { ExtensionCatalog } from '@nodeint/migent-contracts';
 
 import { legacyArtifacts } from '../artifacts.js';
-import { reservedProducesProblem } from '../catalog-rules.js';
+import { reservedProducesProblem, unattendedTriggers } from '../catalog-rules.js';
 import { DEFAULT_MAX_VERIFY } from '../constants.js';
 import { stageErrorPath, workflowRuleCode } from '../diagnostics.js';
 import type { DraftStage, DraftUnit } from '../draft/problems.js';
@@ -329,8 +329,10 @@ function readStageKind(
 ): { kind: DraftStage['kind']; role: DraftUnit<string> } {
   const { rawItem, stageId, context, report, read } = reader;
   const hasRole = stageHasRole(rawItem);
-  const verifyOnly =
-    !hasRole && context.version2 && verify.state !== 'invalid' && verify.value.length > 0;
+  const verifyOnly = !hasRole && context.version2 && (
+    (verify.state !== 'invalid' && verify.value.length > 0) ||
+    (context.catalog !== undefined && unattendedTriggers(context.catalog, rawItem) === 1)
+  );
   const role: DraftUnit<string> = hasRole
     ? read(() => requiredString(rawItem.role, `stages.${stageId}.role`))
     : { state: 'absent', value: '' };
@@ -338,13 +340,19 @@ function readStageKind(
   let kind: DraftStage['kind'] = null;
   if (hasRole) kind = 'role';
   else if (verifyOnly) kind = 'verify';
-  if (kind === 'verify') {
-    if (Object.hasOwn(rawItem, 'ask')) report(`stages.${stageId}.ask requires a role.`);
-    for (const key of ROLE_ONLY_KEYS) {
-      if (Object.hasOwn(rawItem, key) && (rawItem[key] !== null && rawItem[key] !== undefined)) report(`stages.${stageId}.${key} requires a role.`);
+  if (kind === 'verify') reportRoleOnlyKeys(reader);
+  return { kind, role };
+}
+
+/** A stage with no role may not set `ask` or any role-only key. */
+function reportRoleOnlyKeys(reader: StageReader): void {
+  const { rawItem, stageId, report } = reader;
+  if (Object.hasOwn(rawItem, 'ask')) report(`stages.${stageId}.ask requires a role.`);
+  for (const key of ROLE_ONLY_KEYS) {
+    if (Object.hasOwn(rawItem, key) && rawItem[key] !== null && rawItem[key] !== undefined) {
+      report(`stages.${stageId}.${key} requires a role.`);
     }
   }
-  return { kind, role };
 }
 
 /** Reads the legacy `produces` artifact, which schema_version 7 replaced with top-level artifacts. */

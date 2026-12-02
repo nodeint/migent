@@ -157,6 +157,44 @@ test('role and stage instructions render as separate sections without repeats', 
   expect(prompt.match(/- Implement production code only\./g)).toHaveLength(1);
 });
 
+test('frozen contributions render as sections after the stage body', () => {
+  const prompt = buildStagePrompt({
+    workflow: workflowFile('plan-implement'),
+    stageId: 'implement',
+    snapshots: [],
+    workspace: '/tmp',
+    contributions: [{ title: 'Sweep rules', body: 'Keep the sweep green.' }],
+  });
+  expect(prompt).toContain('### Sweep rules\n\nKeep the sweep green.');
+  expect(buildStagePrompt({ workflow: workflowFile('plan-implement'), stageId: 'implement', snapshots: [], workspace: '/tmp' })).not.toContain('Sweep rules');
+});
+
+test('a declared upstream label names the report in dependency lines', () => {
+  const root = tempDir('migent-prompt-');
+  const ok = path.join(root, 'implement-ok');
+  mkdirSync(ok);
+  const workflow = workflowFile('plan-implement');
+  const dep = workflow.stages.implement;
+  if (dep === undefined) throw new Error('fixture stage missing');
+  dep.extensions = { sweeper: { sweep: true } };
+  const catalog = [
+    {
+      plugin: 'sweeper',
+      unattended: { trigger: 'sweep', execution_kind: 'sweep_run' },
+      files: { report: { file: 'sweep.md' }, upstream_label: 'Sweep report' },
+    },
+  ] as never;
+  const prompt = buildStagePrompt({
+    workflow,
+    stageId: 'write-tests',
+    snapshots: [snapshot('implement', 1, ok)],
+    workspace: root,
+    catalog,
+  });
+  expect(prompt).toContain(resolved(path.join(ok, 'sweep.md')));
+  expect(prompt).toContain('Sweep report');
+});
+
 test('prependRoleInstructions puts the role list ahead of the prompt', () => {
   expect(prependRoleInstructions([], 'Review the latest changes')).toBe('Review the latest changes');
   expect(prependRoleInstructions(['Judge the change.', 'Name the risks.'], 'Review the latest changes')).toBe(

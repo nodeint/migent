@@ -47,7 +47,7 @@ export const stageSpecSchema = z.discriminatedUnion('kind', [
     ...stageFieldSchema,
     kind: z.literal('verify'),
     role: z.null(),
-    verify: z.array(z.string()).min(1),
+    verify: z.array(z.string()),
     maxVerify: z.literal(0),
   }),
 ]);

@@ -5,6 +5,7 @@ import { loadWorkflowDocument, type RoleStageSpec, type VerifyOnlyStageSpec,type
 import { expect, test } from 'vitest';
 
 import { type ExecutionSnapshot, failedStageCount, NextStage, nextStage, NextStageError, type NextStageResult,readyStages, revisionResumeExecution, revisionStop, runnableNow, stageAgentExecution, stageDispatchError, stagePromptAlreadyDelivered, Stop, verifyExhaustedExecution } from '../src/index.ts';
+import { heldStopExecution, reasonClassesOf } from '../src/index.ts';
 import { schedulableStageIds, version2GraphQuiet, version2IdleReason } from '../src/selection.ts';
 
 const fixtures = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'workflows');
@@ -625,6 +626,22 @@ test('failedStageCount ignores verify_exhausted executions', () => {
   expect(verifyExhaustedExecution([exhausted, snapshot('a', 4, { status: 'failed', outcomeStatus: null })], 'a')).toBeNull();
 });
 
+test('declared held classes drive counts, latest holds, and stop order', () => {
+  const classes = reasonClassesOf([
+    { plugin: 'sweeper', reasons: { sweep_stuck: 'held_rerun', sweep_asked: 'held_conversation' } },
+  ] as never);
+  const rerun = { ...snapshot('a', 1, { status: 'failed', outcomeStatus: null }), failureReason: 'sweep_stuck' };
+  const asked = { ...snapshot('b', 2, { status: 'failed', outcomeStatus: null }), failureReason: 'sweep_asked' };
+  expect(failedStageCount([rerun], 'a')).toBe(1);
+  expect(failedStageCount([rerun], 'a', classes)).toBe(0);
+  expect(verifyExhaustedExecution([asked], 'b', classes)).toBe(asked);
+  expect(verifyExhaustedExecution([asked], 'b')).toBeNull();
+  const workflow = bareWorkflow({ a: stage('a', 'developer'), b: stage('b', 'developer') });
+  const state = { sessionStatus: 'active', reasonClasses: classes };
+  expect(version2IdleReason(workflow, [asked, rerun], state)).toBe('sweep_stuck');
+  expect(version2IdleReason(workflow, [asked], state)).toBe('sweep_asked');
+});
+
 function routeBackWorkflow(withDocs = true): WorkflowDocument {
   const stages: Record<string, RoleStageSpec> = {
     implement: stage('implement', 'developer'),
@@ -676,4 +693,21 @@ test('version 2 downstream stages run again after a route back', () => {
   const order = runnableNow(workflow, schedulable, { running: [], concurrency: 2, snapshots });
   expect(order).toContain('write_tests');
   expect(order).not.toContain('review_tests');
+});
+
+test('the held stop names the stage whose latest execution holds the run, not a superseded same-reason failure', () => {
+  const classes = { beta_failed: 'held_rerun', alpha_failed: 'held_rerun' } as const;
+  const workflow = bareWorkflow({ a: stage('a', 'developer'), b: stage('b', 'developer') });
+  const failedA = { ...snapshot('a', 1, { status: 'failed', outcomeStatus: null }), executionId: 'failed-a', failureReason: 'beta_failed' };
+  const failedB = { ...snapshot('b', 2, { status: 'failed', outcomeStatus: null }), executionId: 'failed-b', failureReason: 'beta_failed' };
+  const doneB = { ...snapshot('b', 3, { status: 'completed', outcomeStatus: 'complete' }), executionId: 'done-b' };
+  const snapshots = [failedA, failedB, doneB];
+  expect(version2IdleReason(workflow, snapshots, { sessionStatus: 'active', reasonClasses: classes })).toBe('beta_failed');
+  expect(heldStopExecution(workflow, snapshots, classes)?.executionId).toBe('failed-a');
+  // Two current stages share the reason: the first stage in workflow order is the one selected.
+  expect(heldStopExecution(workflow, [failedA, failedB], classes)?.executionId).toBe('failed-a');
+  // A held rerun outranks a held conversation, and a core stage failure is not held.
+  const asked = { ...snapshot('a', 4, { status: 'failed', outcomeStatus: null }), executionId: 'asked-a', failureReason: 'asked' };
+  expect(heldStopExecution(workflow, [asked, failedB], { ...classes, asked: 'held_conversation' })?.executionId).toBe('failed-b');
+  expect(heldStopExecution(workflow, [snapshot('a', 1, { status: 'failed', outcomeStatus: null })], classes)).toBeNull();
 });

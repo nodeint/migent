@@ -1,8 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
-import type { } from '@nodeint/migent-kernel';
-import type { } from '@nodeint/migent-kernel';
+import { isHeldReason, type ReasonClasses } from '@nodeint/migent-kernel';
 import { type PendingResumeStop, writeJsonAtomic } from '@nodeint/migent-kernel';
 import { ConfigurationError } from '@nodeint/migent-kernel';
 import { type ExecutionSnapshot } from '@nodeint/migent-kernel';
@@ -287,10 +286,11 @@ export class SessionStoreResume extends SessionStoreCore {
   }
 
   /**
-   * Append `session.active` with `data.from: failed` for each failed non-verify stage.
+   * Append `session.active` with `data.from: failed` for each failed stage whose reason is not held (a held
+   * reason waits for its own resume).
    * Does not rewrite the manifest or commit the fold. The session need not be active.
    */
-  public markFailedResumes(sessionId: string, stageId: string | null = null): void {
+  public markFailedResumes(sessionId: string, stageId: string | null = null, classes?: ReasonClasses): void {
     const sessionDirectory = path.join(this.sessionsDirectory, sessionId);
     assertSessionLockHeld(sessionDirectory);
     const latest = new Map<string, ExecutionSnapshot>();
@@ -304,7 +304,7 @@ export class SessionStoreResume extends SessionStoreCore {
     for (const snapshot of latest.values()) {
       if (stageId !== null && snapshot.stageId !== stageId) continue;
       if (snapshot.status !== 'failed') continue;
-      if (snapshot.failureReason === 'verify_exhausted' || snapshot.failureReason === 'verify_failed') continue;
+      if (isHeldReason(snapshot.failureReason, classes)) continue;
       sessionEventLog.record(sessionDirectory, {
         event: 'session.active',
         timestamp,
@@ -350,7 +350,7 @@ export class SessionStoreResume extends SessionStoreCore {
   private resumableRecords(sessionId: string, cancelled: readonly CancelledRow[]): Map<string, AgentSessionRecord> {
     const records = new Map<string, AgentSessionRecord>();
     for (const item of cancelled) {
-      if (item.metadata.kind === 'verify') continue;
+      if (isUnattendedKind(item.metadata.kind)) continue;
       if (!existsSync(item.context.conversationReadPath)) {
         throw new ConfigurationError(`Execution ${item.context.executionId} has no conversation to resume.`);
       }
@@ -373,7 +373,7 @@ export class SessionStoreResume extends SessionStoreCore {
     metadata.status = 'running';
     metadata.completed_at = null;
     writeJsonAtomic(path.join(context.directory, 'execution.json'), metadata);
-    if (metadata.kind !== 'verify') {
+    if (!isUnattendedKind(metadata.kind)) {
       const record = records.get(context.executionId);
       if (record === undefined) throw new Error(`No agent session record for execution ${context.executionId}`);
       record.status = 'running';
@@ -467,4 +467,9 @@ export class SessionStoreResume extends SessionStoreCore {
     });
     sessionEventLog.commit(this.workspace, sessionDirectory);
   }
+}
+
+/** An execution record's `kind` names a non-agent execution: it has no conversation and no client. */
+function isUnattendedKind(kind: unknown): kind is string {
+  return typeof kind === 'string' && kind !== '';
 }

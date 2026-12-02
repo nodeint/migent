@@ -1,10 +1,10 @@
-import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
-import type { ClientRegistry, ExecutionSnapshot } from '@nodeint/migent-kernel';
+import type { ExtensionCatalog } from '@nodeint/migent-contracts';
+import type { ClientRegistry, ExecutionSnapshot, ReasonClasses } from '@nodeint/migent-kernel';
 import { loadRoleResponsibilities, loadWorkspaceConfig, resolveStageTarget, type StageTarget } from '@nodeint/migent-kernel';
 import { ConfigurationError } from '@nodeint/migent-kernel';
-import { buildStagePrompt, buildStageReplyPrompt, buildStageResumePrompt, buildVerifyRepairPrompt } from '@nodeint/migent-kernel';
+import { buildStagePrompt, buildStageReplyPrompt, buildStageResumePrompt } from '@nodeint/migent-kernel';
 import { log } from '@nodeint/migent-kernel';
 import {
   missingOutputProducers,
@@ -12,7 +12,6 @@ import {
   stageAgentExecution,
   stageDispatchError,
   stagePromptAlreadyDelivered,
-  VERIFY_FAILED,
   verifyExhaustedExecution,
 } from '@nodeint/migent-kernel';
 import type { TurnKind } from '@nodeint/migent-prompts';
@@ -27,14 +26,14 @@ import { isRoleStage, loadNamedWorkflow, type RoleStageSpec, type StageSpec, typ
 import { AgentToolRunner, type RunResult } from './agent-runner.js';
 import { PendingStageReply } from './execute-state.js';
 import { pluginFreezeInput } from './plugin-host/freeze.js';
-import { answersQuestion, freshStagePrompt, gateStageResume, resumeExpiredStage } from './resume-dispatch.js';
+import { answersQuestion, freshStagePrompt, gateStageResume, repairPrompt, resumeExpiredStage } from './resume-dispatch.js';
 import { ensureSessionBaseline } from './run-when.js';
 import { skipUnlessRunWhenMatches } from './run-when-skip.js';
 import { roleStartLine, stageFinishLine } from './stage-lines.js';
-import { runVerifyOnlyStage } from './verify-only.js';
+import { dispatchRoleless } from './unattended-dispatch.js';
 
 export { EXECUTE_EXIT_CODES, type ExecuteResult, PendingStageReply } from './execute-state.js';
-export { executeFinal, resumeInputs, selectedStage, text } from './execute-state.js';
+export { executeFinal, executeFinalWith, resumeInputs, selectedStage, text } from './execute-state.js';
 export { stageFinishLine } from './stage-lines.js';
 
 export interface StageDispatchRequest {
@@ -147,7 +146,9 @@ export async function dispatchNamedStage(
   assertStageDispatchable(workspace, workflow, { sessionId, stageId: request.stageId });
   const fresh = run.freshFrom ?? null;
   const resumeExecutionId = fresh === null
-    ? dispatchResumeExecution(workspace, workflow, { sessionId, stageId: request.stageId })
+    ? dispatchResumeExecution(workspace, workflow, {
+      sessionId, stageId: request.stageId, classes: runner.reasonClasses,
+    })
     : null;
   const result = await runner.run({
     resumeSkipped: fresh === null ? null : { source_execution_id: fresh, reason: 'expired' },
@@ -199,9 +200,9 @@ function resolveDispatchSession(
 export function dispatchResumeExecution(
   workspace: string,
   workflow: WorkflowDocument,
-  target: { sessionId: string; stageId: string },
+  target: { sessionId: string; stageId: string; classes?: ReasonClasses },
 ): string | null | undefined {
-  const { stageId } = target;
+  const { stageId, classes } = target;
   const snapshots = new SessionStore(workspace).executionSnapshots(target.sessionId);
   const ownAgent = stageAgentExecution(snapshots, stageId);
   const question = snapshots.find((row) => row.executionId === ownAgent && row.outcomeStatus === 'question');
@@ -210,7 +211,7 @@ export function dispatchResumeExecution(
   const interrupted = snapshots.find((row) => row.executionId === ownAgent && row.status === 'cancelled');
   if (interrupted) return interrupted.executionId;
   if (!workflow.stages[stageId]?.resumeFrom) return ownAgent;
-  return verifyExhaustedExecution(snapshots, stageId)?.executionId ??
+  return verifyExhaustedExecution(snapshots, stageId, classes)?.executionId ??
     revisionResumeExecution(workflow, snapshots, stageId) ??
     resolveResumeExecution(workspace, workflow, target);
 }
@@ -335,43 +336,72 @@ export async function dispatchExecuteStage(
   }
   const skipped = skipUnlessRunWhenMatches({ workspace, sessionId, runner }, stageSpec, snapshots);
   if (skipped !== null) return skipped;
-  if (!isRoleStage(stageSpec)) {
-    return dispatchVerifyOnly({ workspace, sessionId, runner }, { stageId, stageSpec }, onExecution);
-  }
+  const roleless = dispatchRoleless({ workspace, sessionId, runner }, stageSpec, onExecution);
+  if (roleless !== null) return await roleless;
+  if (!isRoleStage(stageSpec)) throw new ConfigurationError(`Stage ${stageId} has no role.`);
   const freeze = readWorkflowFreeze(path.join(workspace, '.migent', 'sessions', sessionId));
-  const target = freeze
-    ? frozenStageTarget(freeze, stageId)
-    : resolveStageTarget(workspace, { workflowId, stageId }, { registry: runner.registry });
-  const gate = dispatch.judgedFresh === undefined
-    ? await gateStageResume(run, { stageId, freeze })
-    : { verdict: 'fresh' as const, sourceExecutionId: dispatch.judgedFresh };
+  const target = roleTarget(run, freeze, stageId);
+  const gate = await judgedGate(run, dispatch, freeze);
   if (gate.verdict === 'ask') return resumeExpiredStage(sessionId);
   const { turn, prompt, humanInput } = buildRoleStageTurn(
     { workspace, workflow, sessionId, stageId, stageSpec, snapshots },
-    { status, freeze, reply, fresh: gate.verdict === 'fresh' },
+    { status, freeze, reply, fresh: gate.verdict === 'fresh', classes: runner.reasonClasses, catalog: runner.catalog },
   );
   const request: StageDispatchRequest = { workflowId, stageId, prompt, humanInput, turn, sessionId };
-  let loggedStart = false;
   const result: StageDispatchResult = await dispatchNamedStage(workspace, request, {
     runner,
     freshFrom: gate.verdict === 'fresh' ? gate.sourceExecutionId : null,
     scoped: dispatch.scoped,
     resolved: { workflow, target },
-    onExecution: (executionId) => {
-      onExecution?.(executionId);
-      if (loggedStart) return;
-      loggedStart = true;
-      log(
-        roleStartLine(
-          stageId,
-          { client: target.client, model: target.model, optionLabel: optionLabelOf(target) },
-          { description: stageSpec.description, attempt: parseExecutionId(executionId)?.attempt ?? null },
-        ),
-      );
-    },
+    onExecution: startLogger(target, stageSpec, onExecution),
   });
   logRoleStageFinish({ workspace, sessionId }, stageId, result);
   return result.toJson();
+}
+
+async function judgedGate(
+  run: Pick<ExecuteRun, 'workspace' | 'workflow' | 'sessionId' | 'runner'>,
+  dispatch: StageDispatchTarget,
+  freeze: ReturnType<typeof readWorkflowFreeze>,
+): ReturnType<typeof gateStageResume> {
+  if (dispatch.judgedFresh === undefined) return gateStageResume(run, { stageId: dispatch.stageId, freeze });
+  return { verdict: 'fresh' as const, sourceExecutionId: dispatch.judgedFresh };
+}
+
+function roleTarget(
+  run: Pick<ExecuteRun, 'workspace' | 'workflowId' | 'runner'>,
+  freeze: ReturnType<typeof readWorkflowFreeze>,
+  stageId: string,
+): StageTarget {
+  const { workspace, workflowId, runner } = run;
+  return freeze
+    ? frozenStageTarget(freeze, stageId)
+    : resolveStageTarget(workspace, { workflowId, stageId }, { registry: runner.registry });
+}
+
+/** An `onExecution` callback that passes the id on and logs the stage's start line once. */
+function startLogger(
+  target: StageTarget,
+  stageSpec: StageSpec,
+  onExecution?: (executionId: string) => void,
+): (executionId: string) => void {
+  let loggedStart = false;
+  return (executionId) => {
+    onExecution?.(executionId);
+    if (loggedStart) return;
+    loggedStart = true;
+    logRoleStageStart(target, stageSpec, executionId);
+  };
+}
+
+function logRoleStageStart(target: StageTarget, stageSpec: StageSpec, executionId: string): void {
+  log(
+    roleStartLine(
+      stageSpec.id,
+      { client: target.client, model: target.model, optionLabel: optionLabelOf(target) },
+      { description: stageSpec.description, attempt: parseExecutionId(executionId)?.attempt ?? null },
+    ),
+  );
 }
 
 function optionLabelOf(target: StageTarget): string {
@@ -386,6 +416,11 @@ interface StageTurn {
   humanInput: HumanInput | null;
 }
 
+/** The sections plugins froze for the stage, in chain order. A session without a freeze has none. */
+function contributionsOf(freeze: ReturnType<typeof readWorkflowFreeze>, stageId: string) {
+  return Object.values(freeze?.stagePrompts[stageId] ?? {});
+}
+
 // Gathers the prompt inputs for a role stage and picks its turn kind and prompt.
 function buildRoleStageTurn(
   stage: Parameters<typeof selectStageTurn>[0],
@@ -395,10 +430,12 @@ function buildRoleStageTurn(
     reply: PendingStageReply | null;
     /** The expired resume became a fresh conversation: send the full stage prompt plus what the turn carried. */
     fresh: boolean;
+    classes?: ReasonClasses;
+    catalog?: ExtensionCatalog;
   },
 ): StageTurn {
   const { workspace, workflow, sessionId, stageId, stageSpec, snapshots } = stage;
-  const { status, freeze, reply, fresh } = inputs;
+  const { status, freeze, reply, fresh, classes, catalog } = inputs;
   const priorSessionId = storedPriorSessionId(status);
   const frozen = freezeSessionTask(workspace, sessionId);
   const roleInstructions = freeze
@@ -414,10 +451,12 @@ function buildRoleStageTurn(
     priorSessionId,
     priorOutputs: priorSessionOutputs(workspace, priorSessionId, sessionId),
     roleInstructions,
+    catalog,
+    contributions: contributionsOf(freeze, stageId),
   };
   return selectStageTurn(stage, {
     stageReply: reply?.take(stageId) ?? null,
-    exhausted: verifyExhaustedExecution(snapshots, stageId),
+    exhausted: verifyExhaustedExecution(snapshots, stageId, classes),
     frozen,
     promptInput,
     fresh,
@@ -442,28 +481,6 @@ function logRoleStageFinish(
   );
 }
 
-// Runs a verify-only stage and logs its finish line.
-async function dispatchVerifyOnly(
-  run: Pick<ExecuteRun, 'workspace' | 'sessionId' | 'runner'>,
-  stage: { stageId: string; stageSpec: Exclude<StageSpec, RoleStageSpec> },
-  onExecution?: (executionId: string) => void,
-): Promise<Record<string, unknown>> {
-  const { workspace, sessionId, runner } = run;
-  const { stageId, stageSpec } = stage;
-  const result = await runVerifyOnlyStage({
-    workspace,
-    sessionId,
-    stage: stageSpec,
-    verifyRunner: runner.verifyRunner,
-    clients: runner.registry,
-    ...(runner.interceptors === undefined ? {} : { interceptors: runner.interceptors }),
-    onExecution,
-  });
-  const outcome = result.failure_reason === VERIFY_FAILED ? 'verify_failed' : 'complete';
-  log(stageFinishLine({ workspace, sessionId }, { stageId, executionId: result.execution_id }, { outcome, decision: '' }));
-  return { ...result };
-}
-
 // Picks the turn kind and prompt: a pending reply, a verify repair, a resume, or a fresh start.
 function selectStageTurn(
   stage: {
@@ -480,6 +497,7 @@ function selectStageTurn(
     frozen: ReturnType<typeof freezeSessionTask>;
     promptInput: Parameters<typeof buildStagePrompt>[0];
     fresh: boolean;
+    classes?: ReasonClasses;
   },
 ): StageTurn {
   const { workspace, workflow, sessionId, stageId, stageSpec, snapshots } = stage;
@@ -492,14 +510,8 @@ function selectStageTurn(
     const turn = answers && !interrupted ? 'answers' : 'reply';
     return { turn, prompt: buildStageReplyPrompt(stageReply.text, { answers, interrupted }), humanInput };
   }
-  if (exhausted?.verifyReport) {
-    const prompt = buildVerifyRepairPrompt(
-      readFileSync(exhausted.verifyReport, 'utf8'),
-      { red: stageSpec.maxVerify, maxVerify: stageSpec.maxVerify, artifactPath: null },
-      { taskFile: frozen.taskFile, sessionDirectory: frozen.sessionDirectory },
-    );
-    return { turn: 'repair', prompt, humanInput: null };
-  }
+  const repair = repairPrompt(exhausted, stageSpec, frozen);
+  if (repair !== null) return { turn: 'repair', prompt: repair, humanInput: null };
   const turn = stagePromptAlreadyDelivered(workflow, snapshots, stageId) ? 'continue' : 'start';
   return { turn, prompt: turn === 'continue' ? buildStageResumePrompt(promptInput) : buildStagePrompt(promptInput), humanInput: null };
 }
