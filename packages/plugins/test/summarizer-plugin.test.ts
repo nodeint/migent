@@ -117,7 +117,7 @@ test('the prompt lists questions of every waiting stage, including an older exec
       { id: 'e3', order: 3, stageId: 'c', status: 'completed', outcomeStatus: 'complete' },
     ],
   });
-  const prompt = buildPrompt('s1', snapshot, ARTIFACTS);
+  const prompt = buildPrompt({ sessionId: 's1', snapshot, artifacts: ARTIFACTS });
   expect(prompt).toContain('Scope?');
   expect(prompt).toContain('Small');
   expect(prompt).toContain('Name?');
@@ -127,7 +127,7 @@ test('a completed execution with a blocked outcome keeps its blocker text', () =
   const snapshot = snapshotOf({
     executions: [{ id: 'e1', order: 1, stageId: 'a', status: 'completed', outcomeStatus: 'blocked', blocker: 'No access' }],
   });
-  const prompt = buildPrompt('s1', snapshot, ARTIFACTS);
+  const prompt = buildPrompt({ sessionId: 's1', snapshot, artifacts: ARTIFACTS });
   expect(prompt).toContain('## Blocked outcomes');
   expect(prompt).toContain('blocker: No access');
 });
@@ -147,7 +147,7 @@ test('artifact content, shortened and skipped names reach the prompt; provider e
       { seq: 2, event: 'execution.finished', timestamp: 't', stageId: 'one', summary: null },
     ],
   });
-  const prompt = buildPrompt('s1', snapshot, artifacts);
+  const prompt = buildPrompt({ sessionId: 's1', snapshot, artifacts });
   expect(prompt).toContain('PRD BODY');
   expect(prompt).toContain('one/big.md: shortened');
   expect(prompt).toContain('one/img.bin: binary');
@@ -176,4 +176,49 @@ test('the execution handler summarizes whatever the status is', async () => {
   const [proposal] = await handler(INPUT, call);
   expect(prompts).toHaveLength(1);
   expect(proposal).toMatchObject({ kind: 'artifact', name: 'summary.md' });
+});
+
+const MIXED_ARTIFACTS: PluginSessionArtifacts = {
+  basis_seq: 9,
+  entries: [
+    { execution_id: 'e1', stage_id: 'one', path: 'prd.md', content: 'PRD BODY', truncated: false, skipped: null },
+    { execution_id: 'e1', stage_id: 'one', path: 'big.md', content: 'part', truncated: true, skipped: null },
+    { execution_id: 'e1', stage_id: 'one', path: 'img.bin', content: null, truncated: false, skipped: 'binary' },
+  ],
+};
+
+test('the prompt without instructions names no format', () => {
+  expect(buildPrompt({ sessionId: 's1', snapshot: snapshotOf(), artifacts: MIXED_ARTIFACTS })).toMatchInlineSnapshot(`
+    "You write a short status summary of one Migent session for a person who returns to it later.
+    Use only the facts below.
+
+    Session: s1
+    Workflow: wf
+    Status: question
+
+    ## Executions
+    - one attempt 1 (e1); status completed; outcome question
+
+    ## Lifecycle events
+    - 2026-01-02T03:04:05Z x.y
+
+    ## Shortened or skipped artifacts
+    - one/big.md: shortened
+    - one/img.bin: binary
+
+    ## Artifacts
+    ### one/e1/prd.md
+    PRD BODY
+    ### one/e1/big.md (shortened: the file is longer than shown)
+    part
+    ### one/e1/img.bin
+    (not included: binary)
+    "
+  `);
+});
+
+test('instructions follow the grounding line', () => {
+  const input = { sessionId: 's1', snapshot: snapshotOf(), artifacts: ARTIFACTS, instructions: 'Write bullets.' };
+  const lines = buildPrompt(input).split('\n');
+  expect(lines.slice(1, 4)).toEqual(['Use only the facts below.', 'Write bullets.', '']);
 });

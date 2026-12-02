@@ -44,6 +44,7 @@ Internal seams attach to the core mechanisms. Five first-party plugins consume t
 default as a `before` interceptor of `conversation.resume`. `next` adds a response contract to stages of
 workflows with `downstream` and records the recommendations on `execution.finished`. `summarizer` is advisory and
 opt-in: it writes `plugins/summarizer/summary.md` from the session snapshot and the bounded `artifacts` read.
+The `prior_artifacts` read gives a plugin the bounded content of the session's `handoff/` snapshot.
 `autotitle` is advisory and opt-in: on `session.started` it makes one agent call and proposes a `title`, which the
 core applies only to a session that is not a titled prepared one and has no `title.json` yet.
 No third-party plugin extends Migent.

@@ -2,8 +2,6 @@ import type {
   PluginExecutionRow, PluginSessionArtifact, PluginSessionArtifacts, PluginSessionSnapshot,
 } from '@nodeint/migent-contracts';
 
-const MAX_LINES = 20;
-
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
@@ -72,22 +70,23 @@ function eventLines(snapshot: PluginSessionSnapshot): string[] {
 const section = (title: string, lines: readonly string[]): string[] =>
   lines.length === 0 ? [] : [`## ${title}`, ...lines, ''];
 
-/** Pure: the whole prompt of one summary. Names the shortened and skipped artifacts so the agent can report them. */
-export function buildPrompt(
-  sessionId: string,
-  snapshot: PluginSessionSnapshot,
-  artifacts: PluginSessionArtifacts,
-): string {
+export interface SummaryPromptInput {
+  readonly sessionId: string;
+  readonly snapshot: PluginSessionSnapshot;
+  readonly artifacts: PluginSessionArtifacts;
+  readonly instructions?: string;
+}
+
+/** Pure: the whole prompt of one summary. The format comes from `instructions`. */
+export function buildPrompt({ sessionId, snapshot, artifacts, instructions }: SummaryPromptInput): string {
   const { status } = snapshot;
   const incomplete = artifacts.entries.filter((entry) => entry.truncated || entry.skipped !== null)
     .map((entry) => `- ${entry.stage_id ?? '?'}/${entry.path}: ${entry.skipped ?? 'shortened'}`);
   const blocked = blockedRows(snapshot).map(executionLine);
   return [
     'You write a short status summary of one Migent session for a person who returns to it later.',
-    'Write Markdown with exactly three sections, "## Done", "## Current state" and "## Needs attention",',
-    `in at most about ${MAX_LINES} lines in total.`,
-    'Do not write a title line. Use only the facts below. Name any pending question under "Needs attention".',
-    'Say which artifacts are shortened or not included when they matter.',
+    'Use only the facts below.',
+    ...(instructions === undefined ? [] : [instructions]),
     '',
     `Session: ${sessionId}`,
     `Workflow: ${String(status.workflow_id ?? 'none')}`,

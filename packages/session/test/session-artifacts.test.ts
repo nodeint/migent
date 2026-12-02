@@ -1,10 +1,11 @@
+import { execFileSync, spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { afterEach, expect, test } from 'vitest';
 
-import { ARTIFACT_FILE_BYTES, ARTIFACT_TOTAL_BYTES, readSessionArtifacts } from '../src/session-artifacts.ts';
+import { ARTIFACT_FILE_BYTES, ARTIFACT_TOTAL_BYTES, readPriorArtifacts, readSessionArtifacts } from '../src/session-artifacts.ts';
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -142,4 +143,128 @@ test('an execution id that traverses out of executions/ is not read', () => {
     status: 'completed', created_at: TIME, completed_at: TIME,
   }));
   expect(readSessionArtifacts(workspace, 's1').entries).toEqual([]);
+});
+
+/** Binds a handoff to the session: `files` maps artifact names to relative paths; `contents` writes files. */
+function bind(directory: string, artifacts: Record<string, string>, contents: Record<string, string>): void {
+  for (const [relative, text] of Object.entries(contents)) {
+    const file = path.join(directory, ...relative.split('/'));
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, text);
+  }
+  const entries = Object.fromEntries(Object.entries(artifacts).map(([name, relative]) => [
+    name, { output: `${name}-out`, source_path: '/x', path: relative, sha256: 'h' },
+  ]));
+  writeFileSync(path.join(directory, 'status.json'), JSON.stringify({
+    session_id: 's1', status: 'active', handoff: { source_session_id: 's0', artifacts: entries },
+  }));
+}
+
+test('prior artifacts come back in handoff order with the source session and the current basis', () => {
+  const { workspace, directory } = session([]);
+  bind(directory, { prd: 'handoff/1/prd.md', plan: 'handoff/2/plan.md' }, { 'handoff/1/prd.md': 'one', 'handoff/2/plan.md': 'two' });
+  const read = readPriorArtifacts(workspace, 's1');
+  expect(read.basis_seq).toBe(1);
+  expect(read.source_session_id).toBe('s0');
+  expect(read.entries.map((entry) => [entry.name, entry.output, entry.path, entry.content, entry.skipped])).toEqual([
+    ['prd', 'prd-out', 'handoff/1/prd.md', 'one', null],
+    ['plan', 'plan-out', 'handoff/2/plan.md', 'two', null],
+  ]);
+});
+
+test('a deleted handoff file, a path outside handoff/ and a directory are skipped as unreadable', () => {
+  const { workspace, directory } = session([]);
+  bind(
+    directory,
+    { gone: 'handoff/1/gone.md', outside: 'status.json', up: 'handoff/../status.json', dir: 'handoff/2' },
+    { 'handoff/2/inner.md': 'x' },
+  );
+  const read = readPriorArtifacts(workspace, 's1');
+  expect(read.entries.map((entry) => [entry.name, entry.content, entry.skipped])).toEqual([
+    ['gone', null, 'unreadable'], ['outside', null, 'unreadable'], ['up', null, 'unreadable'], ['dir', null, 'unreadable'],
+  ]);
+});
+
+test('a link inside handoff/ is skipped as unreadable', () => {
+  const { workspace, directory } = session([]);
+  writeFileSync(path.join(directory, 'secret.txt'), 'secret');
+  bind(directory, { link: 'handoff/1/link.md' }, { 'handoff/1/keep.md': 'k' });
+  try {
+    symlinkSync(path.join(directory, 'secret.txt'), path.join(directory, 'handoff', '1', 'link.md'));
+  } catch {
+    return;
+  }
+  const [entry] = readPriorArtifacts(workspace, 's1').entries;
+  expect(entry?.content).toBeNull();
+  expect(entry?.skipped).toBe('unreadable');
+});
+
+test('the per-file cut and the total bound apply in handoff order', () => {
+  const { workspace, directory } = session([]);
+  const big = 'a'.repeat(ARTIFACT_FILE_BYTES + 10);
+  const names: Record<string, string> = {};
+  const contents: Record<string, string> = {};
+  for (let index = 1; index <= 5; index += 1) {
+    names[`f${index}`] = `handoff/${index}/f.md`;
+    contents[`handoff/${index}/f.md`] = big;
+  }
+  bind(directory, names, contents);
+  const read = readPriorArtifacts(workspace, 's1');
+  expect(ARTIFACT_TOTAL_BYTES).toBe(ARTIFACT_FILE_BYTES * 4);
+  expect(read.entries.map((entry) => [entry.truncated, entry.skipped])).toEqual([
+    [true, null], [true, null], [true, null], [true, null], [false, 'too_large_total'],
+  ]);
+});
+
+test('no handoff, or a corrupt status, gives no source and no entries', () => {
+  const { workspace, directory } = session([]);
+  expect(readPriorArtifacts(workspace, 's1')).toEqual({ basis_seq: 1, source_session_id: null, entries: [] });
+  writeFileSync(path.join(directory, 'status.json'), '{nope');
+  expect(readPriorArtifacts(workspace, 's1')).toEqual({ basis_seq: 1, source_session_id: null, entries: [] });
+});
+
+test('a link on an intermediate component is skipped even when its target stays inside handoff/', () => {
+  const { workspace, directory } = session([]);
+  bind(directory, { via: 'handoff/1/real.md' }, { 'handoff/real/real.md': 'inside' });
+  try {
+    symlinkSync(path.join(directory, 'handoff', 'real'), path.join(directory, 'handoff', '1'), 'junction');
+  } catch {
+    return;
+  }
+  const [entry] = readPriorArtifacts(workspace, 's1').entries;
+  expect([entry?.content, entry?.skipped]).toEqual([null, 'unreadable']);
+});
+
+test.skipIf(process.platform === 'win32')('a POSIX basename with a backslash is read from the bound file', () => {
+  const { workspace, directory } = session([]);
+  const odd = 'handoff/1/a\\b.md';
+  expect(odd).toContain(String.fromCodePoint(0x5c));
+  bind(directory, { odd, plain: 'handoff/1/b.md' }, { [odd]: 'odd', 'handoff/1/b.md': 'plain' });
+  const read = readPriorArtifacts(workspace, 's1');
+  expect(read.entries.map((entry) => [entry.name, entry.content])).toEqual([['odd', 'odd'], ['plain', 'plain']]);
+});
+
+test('a valid handoff with a corrupt execution record gives no source and no entries', () => {
+  const { workspace, directory } = session([{}]);
+  bind(directory, { prd: 'handoff/1/prd.md' }, { 'handoff/1/prd.md': 'one' });
+  expect(readPriorArtifacts(workspace, 's1').entries).toHaveLength(1);
+  writeFileSync(path.join(directory, 'executions', 'e1', 'execution.json'), '{nope');
+  expect(readPriorArtifacts(workspace, 's1')).toEqual({ basis_seq: 1, source_session_id: null, entries: [] });
+});
+
+test.skipIf(process.platform === 'win32')('a FIFO in handoff/ is skipped as unreadable without blocking', () => {
+  const { workspace, directory } = session([]);
+  bind(directory, { pipe: 'handoff/1/pipe' }, {});
+  mkdirSync(path.join(directory, 'handoff', '1'), { recursive: true });
+  const fifo = path.join(directory, 'handoff', '1', 'pipe');
+  execFileSync('mkfifo', [fifo]);
+  // An independent writer releases a blocking open of the FIFO, so a regressed reader fails the assertion below
+  // (it would read an empty file) instead of hanging the worker. A correct reader never opens it.
+  const writer = spawn(process.execPath, ['-e', 'require("node:fs").closeSync(require("node:fs").openSync(process.argv[1], "w"))', fifo], { stdio: 'ignore' });
+  try {
+    const [entry] = readPriorArtifacts(workspace, 's1').entries;
+    expect([entry?.content, entry?.skipped]).toEqual([null, 'unreadable']);
+  } finally {
+    writer.kill();
+  }
 });

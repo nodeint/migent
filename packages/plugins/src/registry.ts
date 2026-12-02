@@ -36,6 +36,8 @@ function sameData(a: unknown, b: unknown): boolean {
 const RESPONSE_CONTRACT_MINOR = 2;
 /** The plugin API minor that introduced `uses.title` and the `title` proposal. */
 const TITLE_MINOR = 4;
+/** The plugin API minor that introduced the `prior_artifacts` session read. */
+const PRIOR_ARTIFACTS_MINOR = 5;
 
 /** The response entry and `responseContract` go together, and the member needs plugin API 1.2. */
 function assertResponseContract(plugin: Plugin, entry: ExtensionCatalog[number] | undefined): void {
@@ -45,6 +47,18 @@ function assertResponseContract(plugin: Plugin, entry: ExtensionCatalog[number] 
   if (member && !declared) throw new Error(`Plugin "${id}" has responseContract but its catalog entry has no response field.`);
   if (declared && !member) throw new Error(`Plugin "${id}" has a response field in its catalog entry but no responseContract.`);
   if (member && apiVersion.minor < RESPONSE_CONTRACT_MINOR) throw new Error(`Plugin "${id}" has responseContract and needs plugin API 1.2 or later; it declares ${apiVersion.major}.${apiVersion.minor}.`);
+}
+
+/** Declarations that need a later plugin API minor than the manifest states. */
+function assertApiGates(plugin: Plugin): void {
+  const { id, apiVersion, uses } = plugin.manifest;
+  const declared = `it declares ${apiVersion.major}.${apiVersion.minor}`;
+  if (uses.title === true && apiVersion.minor < TITLE_MINOR) {
+    throw new Error(`Plugin "${id}" declares uses.title and needs plugin API 1.4 or later; ${declared}.`);
+  }
+  if (uses.session.includes('prior_artifacts') && apiVersion.minor < PRIOR_ARTIFACTS_MINOR) {
+    throw new Error(`Plugin "${id}" declares prior_artifacts in uses.session and needs plugin API 1.5 or later; ${declared}.`);
+  }
 }
 
 /**
@@ -73,9 +87,7 @@ export function createPluginRegistry(
       );
     }
     assertResponseContract(plugin, entry);
-    if (plugin.manifest.uses.title === true && apiVersion.minor < TITLE_MINOR) {
-      throw new Error(`Plugin "${plugin.manifest.id}" declares uses.title and needs plugin API 1.4 or later; it declares ${apiVersion.major}.${apiVersion.minor}.`);
-    }
+    assertApiGates(plugin);
     if (byId.has(plugin.manifest.id)) throw new Error(`Plugin "${plugin.manifest.id}" is registered twice.`);
     byId.set(plugin.manifest.id, plugin);
   }

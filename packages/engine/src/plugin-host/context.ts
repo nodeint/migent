@@ -8,6 +8,7 @@ import {
   type PluginHook,
   type PluginInterceptor,
   type PluginManifest,
+  type PluginPriorArtifacts,
   type PluginResumeFacts,
   type PluginSessionArtifacts,
   type PluginSessionSnapshot,
@@ -83,7 +84,7 @@ function sharedMembers(sources: ContextSources, invocation: InvocationState) {
  */
 async function readSession<T>(
   bound: { readonly sources: ContextSources; readonly invocation: InvocationState },
-  kind: 'snapshot' | 'resume_facts' | 'artifacts',
+  kind: 'snapshot' | 'resume_facts' | 'artifacts' | 'prior_artifacts',
   read: (reads: SessionReads) => T,
 ): Promise<T> {
   const { sources, invocation } = bound;
@@ -129,6 +130,11 @@ export function buildCallContext(
         const artifacts = reads.artifacts();
         invocation.recordRead({ kind: 'snapshot', basisSeq: artifacts.basis_seq });
         return artifacts;
+      }),
+      priorArtifacts: (): Promise<PluginPriorArtifacts> => readSession({ sources, invocation }, 'prior_artifacts', (reads) => {
+        const prior = reads.priorArtifacts();
+        invocation.recordRead({ kind: 'snapshot', basisSeq: prior.basis_seq });
+        return prior;
       }),
       resumeFacts: (executionId: string): Promise<PluginResumeFacts> =>
         readSession({ sources, invocation }, 'resume_facts', (reads) => {

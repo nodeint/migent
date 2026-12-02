@@ -39,7 +39,7 @@ while it is updated), and `.deleting/` (sessions being removed).
 ├── plugins/
 │   ├── metrics/metrics.json              # written by the metrics plugin when a workflow session completes
 │   ├── next/recommendations.json         # rebuilt by the next plugin once a stage has recommended a downstream workflow
-│   └── summarizer/summary.md             # written by the summarizer plugin (opt-in): header line, title line, three sections
+│   └── summarizer/summary.md             # written by the summarizer plugin (opt-in): header line, title line, then the agent's text
 ├── session.lock                          # present only while a process is running the session
 ├── cancel.requested                      # temporary; written by `session cancel`, removed by the running process
 ├── outputs/                              # present after outputs are published
@@ -192,6 +192,12 @@ The session-level files have distinct purposes:
   is cut at a UTF-8 boundary and marked `truncated`. A file that is not valid UTF-8, or has a NUL byte, is skipped as
   `binary`; a read error is `unreadable`; a file past the total budget is `too_large_total`. The read is recorded as
   snapshot evidence at the current `basis_seq`.
+- Plugin API 1.5 adds `call.session.priorArtifacts()`, declared as `prior_artifacts` in `uses.session`. It returns the
+  content of the files bound into this session's `handoff/` directory by `--prior`, in handoff order: the artifact
+  `name`, the source `output`, the relative `path`, `content`, `truncated` and `skipped`, plus `source_session_id`.
+  Only regular files really inside `handoff/` are read; anything else is skipped as `unreadable`. The bounds are those
+  of `artifacts`. A session without a handoff returns `source_session_id: null` and no entries. The read is recorded as
+  snapshot evidence at the current `basis_seq`.
 - The `autotitle` plugin is advisory and opt-in. It needs `plugins.autotitle.enabled: true` and an `agent`; it has no
   default agent. On `session.started` of a new session, or of an activated prepared session that has no title, it makes
   one agent call per session and proposes a title; the core writes it to `title.json` with `source: generated` only
@@ -201,16 +207,23 @@ The session-level files have distinct purposes:
   whitespace and cuts at 80 characters on a word boundary, or hard at 80 when the text has no space. A failed call,
   blank output or nothing left after cleanup records `plugin.failed` and keeps the manifest title. The default
   `timeout_sec` is 60 seconds. Each call stores its prompt under `plugins/autotitle/calls/`, and its output there
-  when a response was stored; a timeout can end the call before one is.
+  when a response was stored; a timeout can end the call before one is. Optional `instructions` (a non-blank string)
+  are added to the prompt after the fixed lines and before the task; the 80-character limit wins over conflicting
+  instructions. When the session has a `handoff` record (a session started or prepared with `--prior`), on either
+  trigger, the plugin reads `priorArtifacts()` and appends each entry that has content after the task under
+  `Prior session artifacts:`, marking shortened files and leaving out skipped ones. A failed read records
+  `plugin.failed`. These files can make the prompt large, so raise `timeout_sec` (default 60 seconds) when titling
+  sessions with big handoffs.
 - The `summarizer` plugin is advisory and opt-in. It needs `plugins.summarizer.enabled: true` and an `agent`. Each
   trigger makes one agent call and replaces `plugins/summarizer/summary.md`. `triggers` is a list of `completed`,
   `question`, `blocked`, `expired` and `execution`, without duplicates; the default is the first four and `[]` writes
   nothing. `completed` fires for a run and for `session complete`; `question`, `blocked` and `expired` fire when a run
   stops in that status; `execution` fires after every finished execution. The first line is
   `<!-- migent-summary v1 basis_seq=<n> -->`, the second the title line
-  `# Session <id> · <workflow> · <status> · <time>`, both written by the plugin. The agent writes `## Done`,
-  `## Current state` and `## Needs attention`. A failed or blank agent call records `plugin.failed` and keeps the
-  previous file; it never changes the run's status or exit code. Every trigger costs one LLM call, and `execution`
+  `# Session <id> · <workflow> · <status> · <time>`, both written by the plugin. The prompt fixes no section
+  format: the agent chooses the layout, and optional `instructions` (a non-blank string) steer it. A failed or
+  blank agent call records `plugin.failed` and keeps the previous file; it never changes the run's status or exit
+  code. Every trigger costs one LLM call, and `execution`
   can mean many. The agent runs in the workspace, so prefer a read-only agent configuration for it.
 - `task.md` is the task body. A one-line `session run --workflow --task` writes
   that sentence here. A prepared session creates an empty file for you to write, along with any

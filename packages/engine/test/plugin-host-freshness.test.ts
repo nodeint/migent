@@ -7,11 +7,15 @@ import type {
 import { PluginContextClosed } from '@nodeint/migent-contracts';
 import type { BuildCommandInput, CommandSpec } from '@nodeint/migent-kernel';
 import { utcNow } from '@nodeint/migent-kernel';
-import { readParsedEvents, readPluginsInspection, resumeFacts, sessionEventLog } from '@nodeint/migent-session';
+import {
+  activatePreparedSession, createPreparedSession, createWorkflowSession, readBasisSeq, readParsedEvents,
+  readPluginsInspection, resumeFacts, sessionEventLog,
+} from '@nodeint/migent-session';
 import { afterEach, expect, test } from 'vitest';
 
 import { AgentToolRunner, executeNamedWorkflow } from '../src/index.ts';
 import { buildCallContext } from '../src/plugin-host/context.ts';
+import { pluginFreezeInput } from '../src/plugin-host/freeze.ts';
 import { HostInterceptorChain } from '../src/plugin-host/interception.ts';
 import { InvocationState } from '../src/plugin-host/invocation.ts';
 import { registryOf, ScriptedClient, tempDir as makeTempDir } from './support.ts';
@@ -249,12 +253,13 @@ test('session reads after settlement reject without reading', async () => {
     snapshot: () => { reads += 1; throw new Error('read'); },
     resumeFacts: () => { reads += 1; throw new Error('read'); },
     artifacts: () => { reads += 1; throw new Error('read'); },
+    priorArtifacts: () => { reads += 1; throw new Error('read'); },
     basis: () => null,
   };
   const invocation = new InvocationState();
   const call: PluginCallContext = buildCallContext(
     {
-      manifest: { ...demo.manifest, uses: { ...USES, session: ['snapshot', 'resume_facts', 'artifacts'] } },
+      manifest: { ...demo.manifest, uses: { ...USES, session: ['snapshot', 'resume_facts', 'artifacts', 'prior_artifacts'] } },
       options: {}, readCore: () => undefined, reads: reading as never,
     },
     invocation, null,
@@ -263,6 +268,7 @@ test('session reads after settlement reject without reading', async () => {
   await expect(call.session.snapshot()).rejects.toBeInstanceOf(PluginContextClosed);
   await expect(call.session.resumeFacts('e1')).rejects.toBeInstanceOf(PluginContextClosed);
   await expect(call.session.artifacts()).rejects.toBeInstanceOf(PluginContextClosed);
+  await expect(call.session.priorArtifacts()).rejects.toBeInstanceOf(PluginContextClosed);
   expect(reads).toBe(0);
 });
 
@@ -272,6 +278,7 @@ test('an undeclared session read is refused', async () => {
   const call = buildCallContext({ manifest, options: {}, readCore: () => undefined }, new InvocationState(), null);
   await expect(call.session.snapshot()).rejects.toThrow(/uses.session/);
   await expect(call.session.artifacts()).rejects.toThrow(/uses.session/);
+  await expect(call.session.priorArtifacts()).rejects.toThrow(/prior_artifacts/);
 });
 
 function chainWith(host: { invokeInterceptor: unknown; reportStale: unknown }): HostInterceptorChain {
@@ -529,3 +536,80 @@ test('an API 1.5 manifest is accepted, and a minor above 5 is not', async () => 
   expect(isSupportedPluginApiVersion({ major: 1, minor: 5 })).toBe(true);
   expect(isSupportedPluginApiVersion({ major: 1, minor: 6 })).toBe(false);
 });
+
+test('a prior_artifacts read is evidence at the current basis seq: it re-runs once when another event is appended', async () => {
+  const workspace = tempDir('migent-freshness-');
+  let calls = 0;
+  const base = plugin((_options, migent) => {
+    migent.operations.intercept('agent.turn', {
+      before: async (request, call) => {
+        calls += 1;
+        const read = await call.session.priorArtifacts();
+        expect(Object.isFrozen(read)).toBe(true);
+        if (calls === 1) appendEvent(workspace);
+        return { kind: 'patch', fields: { prompt: `PRIOR${calls} ${String(request.prompt)}` } };
+      },
+    });
+  });
+  const demo: Plugin = {
+    ...base, manifest: { ...base.manifest, apiVersion: { major: 1, minor: 5 }, uses: { ...USES, session: ['prior_artifacts'] } },
+  };
+  const { client, result } = await run([demo], workspace);
+  expect(result.code).toBe(0);
+  expect(calls).toBe(2);
+  expect(client.calls[0]?.prompt).toMatch(/^PRIOR2 /);
+});
+
+test('a prior_artifacts read of an activated prepared session is current, and returns the bound handoff files', async () => {
+  const workspace = tempDir('migent-freshness-');
+  mkdirSync(path.join(workspace, '.migent', 'workflows'), { recursive: true });
+  writeFileSync(path.join(workspace, '.migent', 'config.yaml'), `${BASE}plugins:
+  demo:
+    enabled: true
+`, 'utf8');
+  writeFileSync(path.join(workspace, '.migent', 'workflows', 'chain.yaml'), ONE.replace('schema_version: 2', 'schema_version: 8'), 'utf8');
+  const reads: { basis: number | null; current: number | null; entries: unknown }[] = [];
+  const base = plugin((_options, migent) => {
+    migent.operations.intercept('agent.turn', {
+      before: async (request, call) => {
+        const read = await call.session.priorArtifacts();
+        reads.push({ basis: read.basis_seq, current: readBasisSeq(workspace, prepared), entries: read });
+        const content = read.entries.map((entry) => entry.content ?? '').join('|');
+        return { kind: 'patch', fields: { prompt: `PRIOR[${content}] ${String(request.prompt)}` } };
+      },
+    });
+  });
+  const freezable: Plugin = {
+    ...base, manifest: { ...base.manifest, apiVersion: { major: 1, minor: 5 }, uses: { ...USES, session: ['prior_artifacts'] } },
+  };
+  const clients = registryOf({ fake: new ScriptedClient([DONE, DONE]) });
+  const plugins = pluginFreezeInput(registryOfPlugins(freezable), clients);
+  const producer = createWorkflowSession(workspace, 'chain', { task: 'produce', plugins, resolveClient: clients });
+  const producerDirectory = path.join(workspace, '.migent', 'sessions', producer);
+  mkdirSync(path.join(producerDirectory, 'out'), { recursive: true });
+  writeFileSync(path.join(producerDirectory, 'out', 'plan.md'), 'the plan');
+  const statusFile = path.join(producerDirectory, 'status.json');
+  const status = JSON.parse(readFileSync(statusFile, 'utf8')) as Record<string, unknown>;
+  writeFileSync(statusFile, JSON.stringify({ ...status, status: 'completed', outputs: { plan: { path: 'out/plan.md' } } }));
+  const prepared = createPreparedSession(workspace, { title: 'Next', workflowId: 'chain', priorSessionId: producer, plugins, resolveClient: clients });
+  writeFileSync(path.join(workspace, '.migent', 'sessions', prepared, 'task.md'), 'work\n');
+  activatePreparedSession(workspace, prepared, { plugins, resolveClient: clients });
+
+  const client = new ScriptedClient([DONE, DONE]);
+  const runner = new AgentToolRunner(registryOf({ fake: client }), 10);
+  runner.pluginRegistry = registryOfPlugins(freezable);
+  const result = await executeNamedWorkflow(workspace, { sessionId: prepared }, runner);
+  expect(result.code).toBe(0);
+  expect(failuresOf(workspace, prepared)).toEqual([]);
+  expect(reads).toHaveLength(1);
+  expect(client.calls[0]?.prompt).toMatch(/^PRIOR\[the plan\] /);
+  expect(reads[0]?.basis).toBe(reads[0]?.current);
+  expect(reads[0]?.entries).toMatchObject({
+    source_session_id: producer,
+    entries: [{ name: 'plan', output: 'plan', path: 'handoff/1/plan.md', content: 'the plan', skipped: null }],
+  });
+});
+
+const failuresOf = (workspace: string, sessionId: string): unknown[] =>
+  readParsedEvents(path.join(workspace, '.migent', 'sessions', sessionId, 'events.jsonl'))
+    .filter((event) => event.event === 'plugin.failed').map((event) => event.data.reason);

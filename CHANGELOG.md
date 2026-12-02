@@ -4,10 +4,16 @@
 
 ### Added
 
+- The `autotitle` and `summarizer` plugins take an optional `instructions` string, added to the prompt of their agent
+  (`plugins.<id>.instructions`). The summarizer prompt no longer fixes the summary format: without `instructions`, the
+  agent chooses the layout. The `autotitle` plugin also adds the prior session artifacts of a session with a handoff
+  (started or prepared with `--prior`) to its prompt. ([#198](https://github.com/nodeint/migent/issues/198))
 - `session prepare` takes an optional title. An untitled prepared session shows its id and, with the `autotitle` plugin
   enabled, gets a generated title from `task.md` when it starts; `--json` prints `title: null` for it. Plugin API 1.5
   adds the optional `session.task` (the start of `task.md`, at most 2,000 characters) to the `session.started` hook
-  input. ([#200](https://github.com/nodeint/migent/issues/200))
+  input, and `call.session.priorArtifacts()`, declared as `prior_artifacts` in `uses.session`, returns the bounded
+  content of the session's `handoff/` snapshot. ([#200](https://github.com/nodeint/migent/issues/200),
+  [#198](https://github.com/nodeint/migent/issues/198))
 
 ## 0.12.0
 
