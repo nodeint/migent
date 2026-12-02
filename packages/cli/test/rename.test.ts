@@ -9,7 +9,7 @@ import { afterEach, expect, test } from 'vitest';
 
 import { cliHooks } from '../src/hooks.ts';
 import { main } from '../src/index.ts';
-import { capture, registryOf, removeWorkspace, ScriptedClient, writeFakeWorkflowWorkspace } from './support.ts';
+import { capture, makeSchemaOutdated, registryOf, removeWorkspace, ScriptedClient, writeFakeWorkflowWorkspace } from './support.ts';
 
 const workspaces: string[] = [];
 afterEach(() => {
@@ -213,4 +213,14 @@ test('rename works on a prepared session and a later run still requires task.md'
   const run = await capture(() => main(['session', 'run', '--session', sessionId, '--once'], workspace));
   expect(run.value).toBe(2);
   expect(run.stderr).toContain('task.md');
+});
+
+test('rename runs on a project with an outdated config schema', async () => {
+  const { workspace, sessionId } = session();
+  makeSchemaOutdated(workspace);
+  const result = await capture(() => main(['session', 'rename', sessionId, 'Fresh title'], workspace));
+  expect(result.value).toBe(0);
+  expect(result.stderr).not.toContain('Schema is outdated');
+  const list = await capture(() => main(['session', 'list', '--latest', '--json'], workspace));
+  expect(list.stdout).toContain('Fresh title');
 });

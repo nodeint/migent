@@ -15,7 +15,6 @@ import { writeJson } from '../emit.js';
 import { PromptCancelled } from '../errors.js';
 import { EXIT_CONFIG } from '../exits.js';
 import { cliHooks } from '../hooks.js';
-import { requireCurrentSchema } from '../migrate.js';
 
 const EXIT_FAILED = 1;
 const DURATION = /^([1-9][0-9]*)(m|h|d|w)$/u;
@@ -125,10 +124,9 @@ function emit(args: DeleteArgs, result: Result): void {
   if (args.asJson) writeJson(DeleteResult, result);
 }
 
-/** Validate, check the schema, and plan. Returns the plan, or an exit code. */
+/** Validate and plan. Returns the plan, or an exit code. */
 function resolvePlan(workspace: string, args: DeleteArgs): ReturnType<typeof planSessionDeletion> | number {
   try {
-    requireCurrentSchema(workspace);
     const selection = parseSelection(args);
     if (typeof selection === 'string') {
       printError(selection);
