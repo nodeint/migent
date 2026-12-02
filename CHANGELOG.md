@@ -2,24 +2,38 @@
 
 ## Unreleased
 
+## 0.13.0
+
+### Breaking
+
+- `session prepare --json` now prints `title: null` for a prepared session without a title, where `title` was always a
+  string. Handle `null` in consumers, or pass an explicit title to `session prepare`.
+  ([#201](https://github.com/nodeint/migent/pull/201))
+
 ### Added
 
-- The `autotitle` and `summarizer` plugins take an optional `instructions` string, added to the prompt of their agent
-  (`plugins.<id>.instructions`). The summarizer prompt no longer fixes the summary format: without `instructions`, the
-  agent chooses the layout. The `autotitle` plugin also adds the prior session artifacts of a session with a handoff
-  (started or prepared with `--prior`) to its prompt. ([#198](https://github.com/nodeint/migent/issues/198))
-- `session prepare` takes an optional title. An untitled prepared session shows its id and, with the `autotitle` plugin
-  enabled, gets a generated title from `task.md` when it starts; `--json` prints `title: null` for it. Plugin API 1.5
-  adds the optional `session.task` (the start of `task.md`, at most 2,000 characters) to the `session.started` hook
-  input, and `call.session.priorArtifacts()`, declared as `prior_artifacts` in `uses.session`, returns the bounded
-  content of the session's `handoff/` snapshot. ([#200](https://github.com/nodeint/migent/issues/200),
-  [#198](https://github.com/nodeint/migent/issues/198))
+- `session prepare` takes an optional title; with the `autotitle` plugin enabled, an untitled prepared session gets a
+  generated title from `task.md` when it starts. ([#201](https://github.com/nodeint/migent/pull/201))
+- Plugin API 1.5 adds the optional `session.task` to the `session.started` hook input.
+  ([#201](https://github.com/nodeint/migent/pull/201))
+- Plugin API 1.5 adds `call.session.priorArtifacts()`, declared as `prior_artifacts` in `uses.session`.
+  ([#202](https://github.com/nodeint/migent/pull/202))
+- The `autotitle` and `summarizer` plugins take an optional `instructions` string (`plugins.<id>.instructions`) added
+  to their agent prompt. ([#202](https://github.com/nodeint/migent/pull/202))
+- The `autotitle` plugin adds the prior session artifacts of a session started or prepared with `--prior` to its
+  prompt. ([#202](https://github.com/nodeint/migent/pull/202))
+
+### Changed
+
+- The `summarizer` prompt no longer fixes the summary format: without `instructions`, the agent chooses the layout.
+  ([#202](https://github.com/nodeint/migent/pull/202))
 
 ### Fixed
 
 - `session delete`, `session cancel`, and `session rename` no longer refuse to run on a project with an outdated or
-  newer config or workflow schema; they only read session files.
-  ([#199](https://github.com/nodeint/migent/issues/199))
+  newer config or workflow schema. ([#203](https://github.com/nodeint/migent/pull/203))
+- A stage prompt now labels a prior session output whose name matches a stage artifact as coming from the prior
+  session. ([#197](https://github.com/nodeint/migent/pull/197))
 
 ## 0.12.0
 
@@ -150,34 +164,9 @@
   longer told to write a file that only another decision needs.
   ([#179](https://github.com/nodeint/migent/pull/179))
 
-## 0.8.0
-
-### Breaking
-
-- Migent no longer writes or reads the session-level `questions.json`;
-  old files stay as they are and the `SessionQuestions` schema stays published as historical.
-  Migrate by reading pending questions from `status.json` or `migent session show --json`, each asked batch from
-  `executions/<id>/questions.json`, and answers from `executions/<id>/input.json`.
-  ([#146](https://github.com/nodeint/migent/pull/146))
-
-### Added
-
-- `executions/<id>/input.json` records the human input an attempt opened with:
-  what the agent received, what the human typed, and structured answers.
-  Replies to a blocked stage add `data.reply` to its `session.active` resume event, and replies to a cancelled stage add
-  `data.origin` (`human` or `cut_off`). ([#146](https://github.com/nodeint/migent/pull/146))
-- TypeBox schemas, generated JSON Schema and a
-  [reference page](https://github.com/nodeint/migent/blob/main/docs/reference/session-files.md) for the session files
-  and every `events.jsonl` event, a typebox-free `@nodeint/migent-contracts/data` subpath.
-  ([#144](https://github.com/nodeint/migent/pull/144))
-- `migent session delete` removes stopped sessions by ID or by `--older-than` and `--status` filters, with `--dry-run`,
-  `--yes`, and `--json`.
-  It never deletes a running session, and a deleted numeric ID is never reissued
-  ([CLI](https://github.com/nodeint/migent/blob/main/docs/cli.md#inspect-sessions)).
-  ([#139](https://github.com/nodeint/migent/pull/139))
-
 ## Older versions
 
+- [0.8.0](https://github.com/nodeint/migent/releases/tag/v0.8.0)
 - [0.7.0](https://github.com/nodeint/migent/releases/tag/v0.7.0)
 - [0.6.0](https://github.com/nodeint/migent/releases/tag/v0.6.0)
 - [0.5.6](https://github.com/nodeint/migent/releases/tag/v0.5.6)

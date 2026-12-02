@@ -1,6 +1,6 @@
 {
   "name": "@nodeint/migent-contracts",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "description": "Public data contracts (TypeBox schemas) for Migent.",
   "keywords": [
     "ai",
